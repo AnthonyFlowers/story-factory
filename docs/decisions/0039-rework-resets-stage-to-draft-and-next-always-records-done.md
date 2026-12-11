@@ -1,7 +1,7 @@
 # 0039. Rework resets stage to draft; next always records done
 
 - Date: 2026-10-13
-- Status: accepted
+- Status: accepted (the stage is now intake, see 0059)
 - By: step-04 subagent
 
 ## Decision

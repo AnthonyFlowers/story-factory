@@ -1,7 +1,7 @@
 # 0045. Lite gets a children command that runs one child at a time
 
 - Date: 2026-10-13
-- Status: accepted
+- Status: superseded by 0059
 - By: step-07 subagent
 
 ## Decision

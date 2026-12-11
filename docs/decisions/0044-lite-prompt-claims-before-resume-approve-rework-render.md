@@ -1,7 +1,7 @@
 # 0044. Lite prompt claims jobs like the Claude skill
 
 - Date: 2026-10-13
-- Status: accepted
+- Status: superseded by 0059
 - By: step-07 subagent
 
 ## Decision

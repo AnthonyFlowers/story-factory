@@ -1,7 +1,7 @@
 # 0053. Skill runs one plain command per Bash call; sf.py human
 
 - Date: 2026-10-13
-- Status: accepted
+- Status: superseded by 0059
 - By: coordinator (smoke test bug 2)
 
 ## Decision

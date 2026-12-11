@@ -5,11 +5,13 @@ created: 2026-10-13
 
 # story-factory: design
 
+Note: since decision [0059](decisions/0059-python-orchestrator-with-one-adapter-per-agent-cli.md) the orchestrator is `sf.py run` (`scripts/sflib/orchestrator.py`), and the agents are called through harness adapters (`scripts/sflib/harnesses/`). Where this document says the `/story` skill does a step, `sf.py run` now does it. Where it says `.claude/agents/`, read `agents/`.
+
 Part of [story-factory](../README.md). This note is the architecture. Steps [01](steps/01-scaffold-schema-renderer.md) to [08](steps/08-e2e-dry-run.md) build it, and each step stands alone. The owner decisions on the hub are binding. Where this note seems to disagree with them, the hub wins and this note is wrong.
 
 ## 1. What it is
 
-story-factory is a Claude Code repo that turns an idea or a Jira key into a reviewed story. The story is stored as `story.json` and rendered to markdown. It is modelled on zazencodes' software-factory-claude-code: one orchestrator skill, subagents that each write one file, parallel reviewers, an approver, job folders, a backlog, and a polling HTML dashboard.
+story-factory is a repo that turns an idea or a Jira key into a reviewed story. The story is stored as `story.json` and rendered to markdown. It is modelled on zazencodes' software-factory-claude-code: one orchestrator skill, subagents that each write one file, parallel reviewers, an approver, job folders, a backlog, and a polling HTML dashboard. Since decision 0059 the orchestrator is a Python command, and each agent is one headless run of an agent CLI (Claude Code, GitHub Copilot CLI or Antigravity).
 
 The factory has no code, build, merge or Jira write. A story ends READY, meaning the final story is in the job folder and the owner pastes it into Jira by hand. Otherwise it ends NEEDS-HUMAN, with the exact questions for the owner.
 
@@ -28,36 +30,36 @@ The factory has no code, build, merge or Jira write. A story ends READY, meaning
 ## 2. The loop
 
 ```
- /story <idea> | bug <text> | spike <q> | refine <KEY> | epic <idea|KEY> | next
+ sf.py run <idea> | bug <text> | spike <q> | refine <KEY> | epic <idea|KEY> | next
                 │
                 ▼
       ┌────────────────────┐  sf.py new-job → job.json + brief.md
-      │ intake (orchestr.) │  pull-jira-ticket (READ ONLY) → context/jira/<KEY>.json|.md
+      │ intake (orchestr.) │  jira.command or the Jira skill (READ ONLY) → context/jira/<KEY>.json|.md
       └─────────┬──────────┘  (keys from the idea + links/parent, 1 hop, max 8)
                 ▼
       ┌────────────────────┐
       │    story-writer    │◄───────────────────────────────┐
-      │        opus        │  writes story.json             │
+      │                    │  writes story.json             │
       └─────────┬──────────┘                                │
                 ▼ sf.py validate → render (story.md) → checks (round-N/checks.md + snapshot)
    ┌────────────┬──────────┴─┬──────────────┐               │
    ▼            ▼            ▼              ▼               │
 ┌────────┐ ┌────────┐ ┌────────────┐ ┌────────────┐         │
 │ invest │ │   ac   │ │    tech    │ │  security  │         │
-│ sonnet │ │ sonnet │ │   sonnet   │ │    opus    │         │
+│        │ │        │ │            │ │            │         │
 └───┬────┘ └───┬────┘ └─────┬──────┘ └─────┬──────┘         │
     └──────────┴─────┬──────┴──────────────┘                │
                      ▼                                      │
            ┌──────────────────┐  any CHANGES and the        │
-           │   WAIT FOR ALL   ├─ writer has not revised ────┘  resume writer (once)
+           │   WAIT FOR ALL   ├─ writer has not revised ────┘  run the writer again (once)
            └────────┬─────────┘
                     ▼ all PASS, or round 2 finished
            ┌──────────────────┐
-           │  story-approver  │ opus → decision.md (READY | NEEDS-HUMAN + checklist)
+           │  story-approver  │ → decision.md (READY | NEEDS-HUMAN + checklist)
            └────────┬─────────┘
-                    ▼ sf.py gate --apply (deterministic floor: security reviewer's flags, CHANGES left, invalid reviews)
-        READY ──────┴────── NEEDS-HUMAN ◄── /story approve <id>  (→ READY, approved_by human)
-          │                      └───────── /story rework <id> <note> (→ writer, fresh revision)
+                    ▼ gate (deterministic floor: security reviewer's flags, CHANGES left, invalid reviews)
+        READY ──────┴────── NEEDS-HUMAN ◄── sf.py run approve <id>  (→ READY, approved_by human)
+          │                      └───────── sf.py run rework <id> <note> (→ intake, then the writer, fresh revision)
           ▼
    story.md, ready to paste into Jira by hand
 ```
@@ -66,26 +68,27 @@ The factory has no code, build, merge or Jira write. A story ends READY, meaning
 1. The writer drafts `story.json` with `type: "epic"`, which holds the goal, success criteria and a list of children.
 2. The same four reviewers check the breakdown: gaps, overlap, order, size and risk spread.
 3. The approver rules on the breakdown.
-4. On READY, or after `/story approve`, `sf.py spawn-children` creates one ordinary job per child with `parent` set. The epic's stage becomes `children`.
-5. The orchestrator runs each child through the full loop above, one at a time.
+4. On READY, or after `sf.py run approve`, `sf.py run` calls `spawn-children`, which creates one ordinary job per child with `parent` set and leaves the children unclaimed. The epic's stage becomes `children` and the run stops.
+5. `sf.py run children <epic-id>` runs the children through the full loop above. One run takes one child at a time; the children run in parallel when it is started more than once.
 6. When every child has finished, the epic becomes `ready` if all children are ready, otherwise `needs-human`.
 
 ## 3. Commands (final names)
 
 | Command | What it does |
 |---|---|
-| `/story <idea>` | new single story |
-| `/story bug <text>` | new bug |
-| `/story spike <question>` | new spike |
-| `/story epic <idea or KEY>` | epic breakdown, then every child through the loop |
-| `/story refine <KEY>` | pull an existing ticket and rewrite it as a reviewed story; the type follows the ticket's issue type |
-| `/story next` | run the first unchecked `factory/backlog.md` item. A line can start `bug:`, `spike:`, `epic:` or `refine:`; a bare line is a story |
-| `/story approve <id>` | owner signs off a `needs-human` job: it becomes `ready` with `approved_by: human`. For an epic, it also starts the children |
-| `/story rework <id> <note>` | send a `needs-human` or `ready` job back to the writer with the note; the job gets a fresh single revision |
-| `/story resume <id>` | continue a job from its recorded stage, after a crash or to run an epic child |
-| `/story render <id> [md]` | re-render `story.json`; `md` is the default and the only format in v1 |
+| `sf.py run <idea>` | new single story |
+| `sf.py run bug <text>` | new bug |
+| `sf.py run spike <question>` | new spike |
+| `sf.py run epic <idea or KEY>` | epic breakdown; when it is ready the child jobs are created and the run stops |
+| `sf.py run children <epic-id>` | run the children of an epic, one at a time; start it more than once for parallel runs |
+| `sf.py run refine <KEY>` | pull an existing ticket and rewrite it as a reviewed story; the type follows the ticket's issue type |
+| `sf.py run next` | run the first unchecked `factory/backlog.md` item. A line can start `bug:`, `spike:`, `epic:` or `refine:`; a bare line is a story |
+| `sf.py run approve <id>` | owner signs off a `needs-human` job: it becomes `ready` with `approved_by: human`. For an epic, it also creates the child jobs |
+| `sf.py run rework <id> <note>` | send a `needs-human` or `ready` job back to the writer with the note; the job gets a fresh single revision |
+| `sf.py run resume <id>` | continue a job from its recorded stage, after a crash or to run an epic child |
+| `sf.py render <id> [--format md]` | re-render `story.json`; `md` is the default and the only format in v1 |
 
-Copilot lite uses the same subcommands through a single prompt, `/story-lite`.
+`sf.py run --harness NAME ...` picks the agent CLI for one run. In Claude Code, `/story <words>` is a wrapper that starts `sf.py run <words>` (and `sf.py render` for `render`). There is no `/story-lite`.
 
 ## 4. Repo layout
 
@@ -98,22 +101,24 @@ story-factory/
   factory.config.example.json      committed example; real factory.config.json is gitignored
   .claude/
     settings.json                  deny WebFetch, WebSearch; allow Bash(python3 scripts/sf.py *)
-    skills/story/SKILL.md          the orchestrator (/story)
+    skills/story/SKILL.md          /story: a wrapper that starts sf.py run
     skills/pull-jira-ticket-stub/SKILL.md   test double for the owner's pull-jira-ticket
-    agents/story-writer.md         opus    → story.json
-    agents/reviewer-invest.md      sonnet  → round-N/review-invest.md
-    agents/reviewer-ac.md          sonnet  → round-N/review-ac.md
-    agents/reviewer-tech.md        sonnet  → round-N/review-tech.md
-    agents/reviewer-security.md    opus    → round-N/review-security.md
-    agents/story-approver.md       opus    → decision.md
-  .github/prompts/story-lite.prompt.md     Copilot lite
+  agents/                          role prompts; they name no harness
+    story-writer.md                → story.json
+    reviewer-invest.md             → round-N/review-invest.md
+    reviewer-ac.md                 → round-N/review-ac.md
+    reviewer-tech.md               → round-N/review-tech.md
+    reviewer-security.md           → round-N/review-security.md
+    story-approver.md              → decision.md
+    jira-puller.md                 → context/jira/<KEY>.raw (only when jira.command is not set)
   schemas/story.schema.json        the story contract (section 6)
   schemas/job.schema.json          job.json contract (section 7)
   schemas/jira-ticket.schema.json  preferred shape of a pulled ticket (section 11)
   templates/default.json           default team template + definition of ready (section 9)
   templates/local/                 gitignored team templates
-  scripts/sf.py                    CLI: the orchestrator's deterministic tools
-  scripts/sflib/                   config, jobs, schema (mini validator), checks, gate, verdicts, backlog, settings, server
+  scripts/sf.py                    CLI: run (the orchestrator) and its deterministic tools
+  scripts/sflib/                   config, jobs, schema (mini validator), checks, gate, verdicts, backlog, orchestrator, server
+  scripts/sflib/harnesses/         claude.py, copilot.py, agy.py: one adapter per agent CLI
   scripts/sflib/renderers/         markdown.py (+ future formats)
   scripts/jira_stub.py             stub backend for pull-jira-ticket-stub
   scripts/hooks/pre-commit         refuses commits of work-data paths
@@ -129,31 +134,35 @@ story-factory/
 factory/jobs/004-refine-demo-101/
   job.json                 orchestrator only (through sf.py)
   brief.md                 sf.py new-job/brief: idea verbatim, type, repo/OpenAPI/doc paths, template, rules
-  context/jira/DEMO-101.json    orchestrator, from pull-jira-ticket (.md if the skill returned markdown)
+  context/jira/DEMO-101.json    orchestrator, from jira.command or the Jira skill (.md if the output is markdown)
+  agents.log               orchestrator: one entry per agent run (role, harness, exit code, end of its output)
   story.json               story-writer (the one artefact)
   story.md                 sf.py render (re-rendered after each writer pass)
   round-1/story.json       sf.py checks: snapshot of what was reviewed
   round-1/checks.md        sf.py checks: schema, DoR auto checks, source refs, API ops, flags
   round-1/review-{invest,ac,tech,security}.md
   round-2/...              only if the writer revised
-  rework-1.md              orchestrator, from /story rework
+  rework-1.md              orchestrator, from sf.py run rework
   decision.md              story-approver (or sf.py escalate on a block or error)
 ```
 
 ## 5. Agents
 
-All agents get their context from files, never from the conversation, and each writes exactly one file. None has Bash, WebFetch or WebSearch, so team repos are read with Read, Grep and Glob only. Every prompt starts:
+Each agent is one headless run of an agent CLI. A harness adapter in `scripts/sflib/harnesses/` builds its command line (decision 0059). All agents get their context from files and keep no memory between runs. Each may write exactly one file, and the CLI's own permission rules enforce it (0059, point 5). A role agent gets file tools only, so team repos are only read. The four reviewers run as four parallel processes. The prompt of a run is the role file from `agents/`, then this line and a task sentence:
 
 `Job folder: <abs job dir>. Repo root: <abs factory root>.`
 
-| Agent | Model | Reads | Writes | Role |
-|---|---|---|---|---|
-| `story-writer` | opus | `brief.md`, `context/jira/*`, the repos, OpenAPI files and team docs that `brief.md` lists, the template, and on revision `round-N/review-*.md` or `rework-k.md` | `story.json` | Drafts or revises the story. Cites every claim in `sources`, uses Given/When/Then ACs, gives no estimates, and sets `meta.blocked` when it cannot proceed. Resumed with SendMessage for its one revision. |
-| `reviewer-invest` | sonnet | `round-N/story.json`, `checks.md`, `brief.md` | `round-N/review-invest.md` | Checks INVEST and the definition-of-ready items marked `review`. For an epic: whether the children are independent, small and well ordered, and whether they cover the goal. |
-| `reviewer-ac` | sonnet | same | `round-N/review-ac.md` | Checks the ACs are testable, single-behaviour and Given/When/Then; that happy, error, edge and authz cases are covered; and that there are no vague words. For a bug: the fix plus a regression AC. For a spike: deliverable ACs. |
-| `reviewer-tech` | sonnet | same + repos + OpenAPI | `round-N/review-tech.md` | Checks the source refs are real, every endpoint or field exists or is declared new in `api_impact`, and the story fits the repo's LoopBack patterns. Flags `breaking-contract`, `data-migration` and `third-party`. |
-| `reviewer-security` | opus | same + repos + OpenAPI + team docs | `round-N/review-security.md` | Compliance lens: OWASP API Top 10 (2023), PII minimisation and masking, authz ACs, audit events, logging, retention and regulatory hooks. Raises flags even on PASS. |
-| `story-approver` | opus | everything in the job folder | `decision.md` | Makes the final call (READY or NEEDS-HUMAN) and writes the DoR checklist with evidence and the exact questions for the owner. |
+The role files name no model. The model of a run is `agents.roles.<role>.model`, else `agents.models.<harness>`, else the CLI's default.
+
+| Agent | Reads | Writes | Role |
+|---|---|---|---|
+| `story-writer` | `brief.md`, `context/jira/*`, the repos, OpenAPI files and team docs that `brief.md` lists, the template, and on revision `round-N/review-*.md` or `rework-k.md` | `story.json` | Drafts or revises the story. Cites every claim in `sources`, uses Given/When/Then ACs, gives no estimates, and sets `meta.blocked` when it cannot proceed. It is not resumed: for its one revision it is run again and reads its current `story.json` first. |
+| `reviewer-invest` | `round-N/story.json`, `checks.md`, `brief.md` | `round-N/review-invest.md` | Checks INVEST and the definition-of-ready items marked `review`. For an epic: whether the children are independent, small and well ordered, and whether they cover the goal. |
+| `reviewer-ac` | same | `round-N/review-ac.md` | Checks the ACs are testable, single-behaviour and Given/When/Then; that happy, error, edge and authz cases are covered; and that there are no vague words. For a bug: the fix plus a regression AC. For a spike: deliverable ACs. |
+| `reviewer-tech` | same + repos + OpenAPI | `round-N/review-tech.md` | Checks the source refs are real, every endpoint or field exists or is declared new in `api_impact`, and the story fits the repo's LoopBack patterns. Flags `breaking-contract`, `data-migration` and `third-party`. |
+| `reviewer-security` | same + repos + OpenAPI + team docs | `round-N/review-security.md` | Compliance lens: OWASP API Top 10 (2023), PII minimisation and masking, authz ACs, audit events, logging, retention and regulatory hooks. Raises flags even on PASS. |
+| `story-approver` | everything in the job folder | `decision.md` | Makes the final call (READY or NEEDS-HUMAN) and writes the DoR checklist with evidence and the exact questions for the owner. |
+| `jira-puller` | its prompt only | `context/jira/<KEY>.raw` | Used only when `jira.command` is not set. Invokes the skill named in `jira.skill` for one key and saves its output unchanged. The orchestrator then checks that output and saves it as the ticket. |
 
 ## 6. `story.json` schema
 
@@ -456,7 +465,7 @@ JSON Schema 2020-12, restricted to a subset that the stdlib mini-validator in `s
 
 ## 7. `job.json` and its state machine
 
-The orchestrator is the only writer of `job.json`, and it always writes through `python3 scripts/sf.py job ...`, which rewrites the whole file atomically. The dashboard reads it.
+The orchestrator is the only writer of `job.json`, and it always writes through `jobs.update_job`, the function behind `python3 scripts/sf.py job ...`, which rewrites the whole file atomically. The dashboard reads it.
 
 ```json
 { "id": "004-refine-demo-101", "type": "story", "mode": "refine", "harness": "claude",
@@ -465,22 +474,22 @@ The orchestrator is the only writer of `job.json`, and it always writes through 
   "stage": "review", "round": 2, "revisions_used": 1,
   "reviews": { "invest": "PASS", "ac": "PASS", "tech": "pending", "security": "CHANGES" },
   "flags": ["pii"], "decision": null, "approved_by": null, "gate_reasons": [],
-  "writer_agent": "a1b2c3", "created": "2026-10-13T09:00:00Z", "updated": "2026-10-13T09:12:41Z" }
+  "writer_agent": null, "created": "2026-10-13T09:00:00Z", "updated": "2026-10-13T09:12:41Z" }
 ```
 
 | Stage | Entered when | Leaves to |
 |---|---|---|
-| `intake` | `sf.py new-job` | `draft` once the Jira pulls are done. A failed pull goes to `needs-human` through `sf.py escalate` |
-| `draft` | writer spawned or resumed | `review` when `story.json` validates (one validation-fix resume is allowed, and it does not count as a revision); `needs-human` if `meta.blocked` is set or it is still invalid |
+| `intake` | `sf.py new-job`, or `sf.py run rework` | `draft` once the Jira pulls are done. A failed pull goes to `needs-human` through `sf.py escalate` |
+| `draft` | the writer is to run | `review` when `story.json` validates (one more writer run to fix validation errors is allowed, and it does not count as a revision); `needs-human` if `meta.blocked` is set or it is still invalid |
 | `review` | `sf.py checks --round N`; `reviews` reset to `pending` | `approve` if all PASS or `revisions_used == 1`; `draft` if any CHANGES and `revisions_used == 0` |
-| `approve` | approver spawned | `ready` or `needs-human`, decided by `sf.py gate --apply` |
+| `approve` | the approver is to run | `ready` or `needs-human`, decided by the gate (`sf.py gate --apply`) |
 | `children` | an epic's breakdown is READY or approved; `sf.py spawn-children` | `ready` if every child is ready, otherwise `needs-human` (`sf.py epic-status --apply`) |
-| `ready` | terminal; `approved_by` is `agent` or `human` | `draft` on `/story rework` |
-| `needs-human` | terminal until the owner acts | `ready` on `/story approve`; `draft` on `/story rework`, which resets `revisions_used` to 0 |
+| `ready` | terminal; `approved_by` is `agent` or `human` | `intake` on `sf.py run rework` |
+| `needs-human` | terminal until the owner acts | `ready` on `sf.py run approve`; `intake` on `sf.py run rework`, which resets `revisions_used` to 0 |
 
 - `type` is one of `story`, `bug`, `spike` or `epic`.
 - `mode` is `new` or `refine`.
-- `harness` is `claude` or `copilot-lite`.
+- `harness` is the name of an adapter in `scripts/sflib/harnesses/`: `claude`, `copilot` or `agy`. It is set from `agents.harness` when the job is created.
 - `reviews` holds the current round only; earlier rounds live in their `round-N/` folders.
 - `flags` is the union of `story.risk_flags`, the final round's review `FLAGS` lines and the decision's `FLAGS` line. It is a record; only the security review's `FLAGS` line blocks (section 9).
 
@@ -544,6 +553,7 @@ Since decision 0057 the list above is what the security reviewer judges; the app
 
 **2. `sf.py gate --apply` (deterministic floor)** forces `needs-human` and records `gate_reasons`, even when `decision.md` says READY, if any of these hold:
 - the final-round `review-security.md` `FLAGS:` line meets `config.escalation.always_human` (default `pii`, `auth`, `payments`, `regulatory`). This is the only flag source that blocks. The writer's `risk_flags`, other reviewers' flags and the decision's flags are recorded in `job.json` `flags` but never block.
+- the round recorded in `job.json` is 0 or differs from the highest `round-N` folder (reason `round-mismatch`). The final round is the one `job.json` records, not the highest folder.
 - any final-round review is missing or invalid, which includes a missing `FLAGS:` line (the safe default is a human).
 - any final-round review says CHANGES.
 - `decision.md` is missing or invalid, or says NEEDS-HUMAN (the approver's own escalation).
@@ -576,7 +586,7 @@ The config key `"template": "<name>"` loads `templates/<name>.json`, or `templat
     { "id": "DOR2", "text": "At least two Given/When/Then ACs (one for a spike)", "check": "auto:ac_count" },
     { "id": "DOR3", "text": "Every API change names a contract operation", "check": "auto:api_refs" },
     { "id": "DOR4", "text": "Every source reference exists", "check": "auto:sources_exist" },
-    { "id": "DOR5", "text": "No open questions", "check": "auto:no_open_questions" },
+    { "id": "DOR5", "text": "Open questions, if any, are written as answerable questions", "check": "review" },
     { "id": "DOR6", "text": "Dependencies are listed or explicitly none", "check": "review" },
     { "id": "DOR7", "text": "Small enough for one sprint, judged without an estimate", "check": "review" }
   ]
@@ -612,7 +622,8 @@ def render(story: dict, template: dict) -> str: ...
 The owner supplies the real skill, `pull-jira-ticket`. The factory depends only on this contract:
 - **Invocation:** `pull-jira-ticket <ISSUE-KEY>`, where the key matches `^[A-Z][A-Z0-9_]+-[0-9]+$`. It is read-only.
 - **Output:** the issue as JSON, preferably in the shape below, or as markdown. The orchestrator saves the text unchanged to `context/jira/<KEY>.json` if it parses as JSON, otherwise to `<KEY>.md`.
-- **Failure:** text starting with `ERROR:`. The orchestrator then runs `sf.py escalate <id> --why "Jira pull failed for <KEY>: <text>"`.
+- **Failure:** text starting with `ERROR:`, or no output. It is never saved as a ticket, and a saved file that starts with `ERROR:` does not count as pulled. The orchestrator escalates the job, as `sf.py escalate <id> --why "Jira pull failed for <KEY>: <text>"` does.
+- **Command instead of a skill:** when `config.jira.command` is set (an argv list in which `{key}` stands for the issue key), the orchestrator runs it and reads the ticket from its standard output, and the skill is not used. Otherwise the `jira-puller` role invokes the skill through the harness. The output and failure rules above hold for both.
 - **Skill name:** comes from `config.jira.skill`. Tests use `pull-jira-ticket-stub` (a different name, so there is no precedence clash with the real skill). The stub runs `python3 scripts/jira_stub.py <KEY> [--format json|md]`, which reads `$STORY_FACTORY_JIRA_FIXTURES/<KEY>.json` (default `tests/fixtures/jira`), and exits 2 with `ERROR: <KEY> not found` when the fixture is missing.
 
 Preferred ticket JSON (`schemas/jira-ticket.schema.json`, not enforced; extra fields are allowed):
@@ -626,27 +637,27 @@ Preferred ticket JSON (`schemas/jira-ticket.schema.json`, not enforced; extra fi
 ```
 
 `sf.py jira-keys <id>` prints the keys still to pull, one per line. It collects:
-- keys found in the idea text and `jira_key`;
+- `jira_key`, and the keys found in the idea text and in the `rework-*.md` notes. A key found in free text counts only when its project is `config.jira.project_key` or in `config.jira.projects`; when neither is set, every key counts;
 - `parent_key` and `links[].key` from pulled JSON tickets, up to `config.jira.follow_links` hops (default 1) and `config.jira.max_tickets` (default 8).
 
 ## 13. Config (`factory.config.json`, gitignored)
 
 ```json
 {
-  "jira": { "skill": "pull-jira-ticket", "project_key": "ABC", "follow_links": 1, "max_tickets": 8 },
+  "agents": { "harness": "claude", "timeout": 1800, "models": {}, "roles": {} },
+  "jira": { "command": ["python3", "scripts/jira_stub.py", "{key}"], "skill": "pull-jira-ticket", "project_key": "ABC", "projects": [], "follow_links": 1, "max_tickets": 8 },
   "repos": [ { "name": "accounts-api", "path": "/Users/me/work/accounts-api", "openapi": ["openapi.json"], "docs": ["docs"], "notes": "LoopBack 4 service" } ],
   "team_docs": [ { "name": "team-docs", "path": "/Users/me/work/team-handbook" } ],
   "deny_read": [],
   "template": "default",
-  "escalation": { "always_human": ["pii", "auth", "payments", "audit", "regulatory", "data-migration", "breaking-contract", "third-party", "product-decision"], "extra_terms": [] }
+  "escalation": { "always_human": ["pii", "auth", "payments", "regulatory"], "extra_terms": [] }
 }
 ```
 
 - `STORY_FACTORY_CONFIG` overrides the path. Relative paths resolve against the factory root.
-- `sf.py settings` writes `.claude/settings.local.json` with:
-  - `permissions.additionalDirectories`: every repo and team-docs path;
-  - `permissions.deny`: `Edit(//<path>/**)` for each of them, plus `Read(//<path>/**)` for each `deny_read` entry.
-- Settings-file additional directories grant file access only and do not load the team repos' `.claude/` config, which `--add-dir` would.
+- `agents.harness` is the agent CLI for new jobs (default `claude`). `agents.timeout` is the limit in seconds for one agent run. `agents.models` maps a harness name to a model. `agents.roles` maps a role name to `{"harness": ..., "model": ...}`. An unset model means the CLI's default.
+- `jira.command` is optional. The one in the example is the test stub; leave `command` out to pull through `jira.skill`. `jira.projects` is optional: more project keys, besides `project_key`, whose keys count when they are found in free text.
+- `.claude/settings.local.json` and `sf.py settings` are gone (decision 0059, point 5). Permissions are passed with each agent run: write access to the one file of the run, every repo and team-docs path as an extra directory that is only read, and a read deny rule for each `deny_read` entry.
 
 ## 14. Dashboard
 
@@ -661,17 +672,9 @@ Preferred ticket JSON (`schemas/jira-ticket.schema.json`, not enforced; extra fi
   - reviews are toned by verdict.
 - A CSP meta tag (`default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'`) and the absence of any external URL keep it network-free beyond localhost.
 
-## 15. Copilot lite
+## 15. Other harnesses
 
-`.github/prompts/story-lite.prompt.md` is invoked as `/story-lite …` in VS Code Copilot agent mode (`agent: agent`; tools `read`, `search`, `edit`, `execute`).
-
-How it works:
-- It runs the same steps in sequence in one context.
-- It plays each role by reading the matching `.claude/agents/*.md` body, so there is one source of truth.
-- It writes the same files through the same `sf.py` commands, with `harness: copilot-lite`.
-- Reviews run in the order security, tech, ac, invest, and each is written before the next role file is read.
-- It cannot rely on invoking the Jira skill. If `context/jira/<KEY>.*` is missing, it stops and asks the owner to run their skill and save the output there, then `/story-lite resume <id>`.
-- For epics it drafts and reviews the breakdown, spawns child jobs, and stops. The owner runs `/story-lite resume <child-id>` for each child.
+The VS Code Copilot "lite" prompt is removed (decision 0059). GitHub Copilot CLI is served by the `copilot` harness (`copilot -p`, or `gh copilot -- -p` when only `gh` is installed) and Antigravity by the `agy` harness (`agy -p`). Both run the same loop, role prompts and gate as `claude`. Only the command line of an agent run differs, and `scripts/sflib/harnesses/<name>.py` builds it.
 
 ## 16. What differs from the reference repo, and why
 
@@ -681,14 +684,14 @@ How it works:
 | code on a branch in a git worktree, merge to main | `story.json` in a job folder; no worktree, merge or push | team repos are only read; Jira is read-only by decision |
 | security, ux, ui and code reviewers | invest, ac, tech and security (compliance lens) | owner decision |
 | builder resumed up to twice (3 rounds) | writer revises once (2 rounds) | owner decision |
-| APPROVE merges, ESCALATE goes to a human | READY means paste by hand; NEEDS-HUMAN carries the exact questions; `/story approve` is the human sign-off | nothing to merge |
+| APPROVE merges, ESCALATE goes to a human | READY means paste by hand; NEEDS-HUMAN carries the exact questions; `sf.py run approve` is the human sign-off | nothing to merge |
 | LLM-only gates | `sf.py validate`, `checks` and `gate` add a deterministic floor | a regulated team wants escalation that cannot be argued away; the schema makes it checkable |
 | context read freely | orchestrator pre-pulls Jira into files; agents have no Bash or web; team repos are Edit-denied | read-only guarantee and prompt-injection blast radius |
 | markdown artefacts | JSON artefact plus pluggable renderers and templates | owner decision; future formats |
 | `http.server` on all interfaces, `cd factory` | 127.0.0.1-only server, CSP, copy button | target machine |
-| no epics, no lite | epics as parent and children jobs; Copilot lite prompt | owner decisions |
+| no epics, one agent tool | epics as parent and children jobs; one harness adapter per agent CLI | owner decisions |
 | backlog committed | backlog and config gitignored; `.example` files committed | no work data in a personal repo |
-| — | `/story resume`, `/story render` | crash recovery and epic children; re-rendering after hand edits |
+| — | `sf.py run resume`, `sf.py render` | crash recovery and epic children; re-rendering after hand edits |
 
 ## 17. Risks
 
@@ -696,11 +699,11 @@ How it works:
 2. **Invented code or API facts.** Mitigated by mandatory `sources`, the existence checks in `checks.md`, and the tech reviewer re-checking refs. This is still weakest for behaviour that is not visible in code.
 3. **Work data leaking into the personal repo.** Mitigated by gitignore, the pre-commit hook, `sf.py doctor`, and the rule that fixtures are dummy only. The risk is still real if someone `git add -f`s.
 4. **Prompt injection from ticket or code text.** Agents treat context as data; they have no Bash or web, they write one file each, and team repos are Edit-denied. This is not OS-level enforcement: a Python script could still write anywhere, and only the sandbox would stop it.
-5. **The orchestrator copies large Jira output verbatim.** It is slow and error-prone. If the owner's skill can write to a path, add `jira.writes_to_path` later.
-6. **Copilot lite reviews are same-context**, so they are less independent. The dashboard marks lite jobs. VS Code's `runSubagent` could add isolation later, but that is out of scope for v1.
+5. **The `jira-puller` agent copies large Jira output verbatim.** It is slow and error-prone. `jira.command` avoids it: the orchestrator reads the ticket from the command's output.
+6. (Removed with the Copilot lite prompt, decision 0059.)
 7. **Unverified platform facts.** These are listed in the sources section below. The most important is whether Jira Cloud converts pasted markdown, which needs a manual test on the work Jira.
-8. **Claude Code drift.** If resuming the writer by `SendMessage` fails, the fallback is a fresh writer that reads `story.json` and the round folder, which works because all state is in files.
-9. **Cost and time.** One job is about six agent runs; an epic with three children is about 24. Children run sequentially.
+8. **Agent CLI drift.** A CLI release can change the flags an adapter passes. The writer is never resumed: each run is a fresh one that reads `story.json` and the round folder, which works because all state is in files.
+9. **Cost and time.** One job is about six agent runs; an epic with three children is about 24. Children run one at a time in each `sf.py run children` process.
 
 ## 18. Open questions for the owner (AskUserQuestion-ready)
 
@@ -718,9 +721,9 @@ How it works:
    - (b) JSON in the factory's preferred shape.
    - (c) Markdown.
    - (d) Not sure yet; keep the stub flexible.
-4. **Epic children.** How should children run after the breakdown is READY?
-   - (a) Sequentially in the same session (current).
-   - (b) Stop after the breakdown; run each child with `/story resume`.
+4. **Epic children.** How should children run after the breakdown is READY? Decided (decisions 0019, 0030 and 0059): option (c), with `sf.py run children <epic-id>` started once for each parallel run.
+   - (a) Sequentially in the same session.
+   - (b) Stop after the breakdown; run each child with `sf.py run resume`.
    - (c) Children in parallel, one session each.
 
 ## Sources (checked 2026-10-13)

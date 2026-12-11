@@ -1,7 +1,7 @@
 # 0055. settings.local.json carries the allow rules and the Jira skill
 
 - Date: 2026-10-13
-- Status: accepted
+- Status: superseded by 0059
 - By: coordinator (smoke test bugs 1 and 5)
 
 ## Decision

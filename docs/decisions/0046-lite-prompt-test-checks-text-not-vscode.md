@@ -1,7 +1,7 @@
 # 0046. Prompt test checks the file text only
 
 - Date: 2026-10-13
-- Status: accepted
+- Status: superseded by 0059
 - By: step-07 subagent
 
 ## Decision
