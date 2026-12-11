@@ -107,10 +107,12 @@ Run this on the target machine with real Jira and real team repos. Nothing here 
 
 ## Known unverified points
 
-- Whether Jira converts pasted `story.md` (headings, bold, lists).
-- Copilot: whether the `tools` names in `story-lite.prompt.md` are valid, and whether `${input:...}` works.
-- Whether subagents can read `permissions.additionalDirectories` (the writer and reviewers must see the team repos; if they report missing sources, this is the cause).
-- Whether `chat.useAgentsMdFile` is on by default (the lite prompt reads `AGENTS.md` explicitly anyway).
+Each is tracked as a GitHub issue; record the answer there and under "Test results".
+
+- Whether Jira converts pasted `story.md` (headings, bold, lists): #1.
+- Copilot: whether the `tools` names in `story-lite.prompt.md` are valid, whether `${input:...}` works, and whether `chat.useAgentsMdFile` is on by default (the lite prompt reads `AGENTS.md` explicitly anyway): #2.
+
+Verified in the Claude smoke test (`docs/test-reports/2026-10-13-claude-smoke.md`): subagents can read `permissions.additionalDirectories`. If the writer or reviewers report missing sources on the target machine, check this first.
 
 ## Test results
 
