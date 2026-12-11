@@ -1,6 +1,11 @@
 #!/bin/sh
 # Refuse to commit runtime state, local config or local templates.
-bad=$(git diff --cached --name-only --diff-filter=ACMR | grep -E \
+# Bytes, not characters: a name that is not valid UTF-8 must not make tr or grep give up.
+LC_ALL=C
+export LC_ALL
+# -z gives the names raw; without it git C-quotes odd names and the leading '"' hides them.
+# A newline inside a name becomes '?', so one name stays one line and cannot pose as an allowed one.
+bad=$(git diff --cached --name-only -z --diff-filter=ACMR | tr '\n\000' '?\n' | grep -E \
   -e '^factory/jobs/' \
   -e '^factory/backlog\.md$' \
   -e '^factory\.config\.json$' \
@@ -9,7 +14,7 @@ bad=$(git diff --cached --name-only --diff-filter=ACMR | grep -E \
   | grep -v -E -e '^factory/jobs/\.gitkeep$' -e '^templates/local/\.gitkeep$')
 if [ -n "$bad" ]; then
   echo "pre-commit: refusing to commit local or runtime files:" >&2
-  echo "$bad" | sed 's/^/  /' >&2
+  printf '%s\n' "$bad" | sed 's/^/  /' >&2
   exit 1
 fi
 exit 0
