@@ -203,7 +203,6 @@ function cardHtml(j) {
   h += '<div class="cid">#' + esc(num) + ' ' + esc(slug) + '</div>';
   h += '<div><span class="badge type">' + esc(j.type) + '</span>';
   if (j.mode === 'refine') h += '<span class="badge">refine</span>';
-  if (j.harness === 'copilot-lite') h += '<span class="badge">lite</span>';
   if (j.claimed_by) h += '<span class="badge claimed" title="' + esc('claimed by ' + j.claimed_by) + '">claimed</span>';
   h += '</div><div class="title">' + esc(text) + '</div>';
   if (j.parent) h += '<div class="sub">&uarr; ' + esc(j.parent) + '</div>';

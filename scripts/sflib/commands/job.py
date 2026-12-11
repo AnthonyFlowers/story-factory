@@ -6,6 +6,11 @@ from .. import jobs
 
 
 def run(args):
+    changes = (args.stage, args.round, args.review, args.revisions_used, args.flags, args.decision,
+               args.approved_by, args.set)
+    if not args.reset_reviews and all(c is None for c in changes):
+        print(json.dumps(jobs.load_job(args.id), indent=2))  # reading must not bump `updated`
+        return
     job = jobs.update_job(
         args.id, stage=args.stage, round_=args.round, reset_reviews=args.reset_reviews,
         reviews=args.review, revisions_used=args.revisions_used, flags=args.flags,

@@ -14,7 +14,7 @@ def root() -> str:
 
 
 def jobs_dir() -> str:
-    return os.environ.get("STORY_FACTORY_JOBS") or os.path.join(root(), "factory", "jobs")
+    return os.path.abspath(os.environ.get("STORY_FACTORY_JOBS") or os.path.join(root(), "factory", "jobs"))
 
 
 def config_path() -> str:
@@ -41,10 +41,23 @@ def _resolve(cfg: dict) -> dict:
     cfg.setdefault("team_docs", [])
     cfg.setdefault("template", "default")
     agents = cfg.setdefault("agents", {})
+    if not isinstance(agents, dict):
+        raise SFError("config agents must be an object", 2)
     agents.setdefault("harness", "claude")  # a module name in sflib/harnesses/
     agents.setdefault("timeout", 1800)  # seconds for one agent run
     agents.setdefault("models", {})  # harness name -> model; unset means the CLI's default
     agents.setdefault("roles", {})  # role -> {"harness": ..., "model": ...}
+    from . import harnesses
+    t, roles = agents["timeout"], agents["roles"]
+    if isinstance(t, bool) or not isinstance(t, (int, float)) or t <= 0:
+        raise SFError("config agents.timeout must be a number of seconds above 0", 2)
+    if not isinstance(agents["models"], dict) or not isinstance(roles, dict):
+        raise SFError("config agents.models and agents.roles must be objects", 2)
+    for role, rc in roles.items():
+        if not isinstance(rc, dict) or not os.path.isfile(os.path.join(root(), "agents", "%s.md" % role)):
+            raise SFError("config agents.roles.%s: no such role in agents/, or its value is not an object" % role, 2)
+    for name in [agents["harness"]] + [rc["harness"] for rc in roles.values() if "harness" in rc]:
+        harnesses.get(name)  # SFError for a name that is not an adapter
     return cfg
 
 

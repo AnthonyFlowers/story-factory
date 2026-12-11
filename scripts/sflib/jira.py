@@ -91,7 +91,9 @@ def normalize(raw_text):
             return from_rest(data)
         return data
     keys = find_keys(raw_text)
-    return {"key": keys[0] if keys else None, "format": "markdown", "keys_mentioned": keys}
+    kind = re.search(r"^\*\*Type:\*\*\s*(.+)$", raw_text, re.M)
+    return {"key": keys[0] if keys else None, "format": "markdown", "keys_mentioned": keys,
+            "issue_type": kind.group(1).strip() if kind else None}
 
 
 def neighbours(data: dict, own_key: str, projects=None) -> list:

@@ -149,8 +149,9 @@ def next_child(epic_id: str, who=None):
     for ref, cid in children.items():
         if stages[ref] in TERMINAL:
             continue
-        if os.path.exists(os.path.join(jobs.job_dir(cid), claims.CLAIM)):
-            continue
+        if os.path.exists(os.path.join(jobs.job_dir(cid), claims.CLAIM)) and not claims.holder_is_dead(
+                (claims.read_claim(cid) or {}).get("who")):
+            continue  # a live holder; claims.claim takes over a dead one
         deps = meta.get(ref, {}).get("depends_on", [])
         blocked = any(stages.get(d) not in TERMINAL for d in deps)
         cands.append((blocked, meta.get(ref, {}).get("order", 999), ref, cid))

@@ -44,9 +44,10 @@ def warnings(root: str) -> list:
     """Non-fatal advice: every agent CLI the config names must be on PATH."""
     from . import SFError, config, harnesses
     try:
-        agents = (config.try_load() or config._resolve({}))["agents"]
-    except (SFError, AttributeError, TypeError):
-        return []  # a broken config is reported by the commands that need it
+        cfg = config.try_load() or config._resolve({})
+    except SFError as e:
+        return [str(e)]
+    agents = cfg["agents"]
     out = []
     for name in sorted({agents["harness"]} | {r.get("harness") for r in agents["roles"].values()} - {None}):
         try:
@@ -56,4 +57,9 @@ def warnings(root: str) -> list:
             continue
         if not any(shutil.which(b) for b in bins):
             out.append("harness %s: none of %s is on PATH" % (name, ", ".join(bins)))
+    jira = cfg.get("jira") or {}
+    puller = (agents["roles"].get("jira-puller") or {}).get("harness") or agents["harness"]
+    if jira.get("skill") and not jira.get("command") and puller != "claude":
+        out.append("jira.skill is run through the %s harness, which cannot approve a command the skill runs: "
+                   "set jira.command, or agents.roles.jira-puller.harness to claude" % puller)
     return out

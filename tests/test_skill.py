@@ -25,7 +25,7 @@ class SkillTests(unittest.TestCase):
     def test_frontmatter(self):
         self.assertEqual(self.front["name"], "story")
         self.assertEqual(self.front["disable-model-invocation"], "true")
-        self.assertEqual(self.front["allowed-tools"], "Bash(python3 scripts/sf.py *)")
+        self.assertEqual(self.front["allowed-tools"], "Bash(python3 scripts/sf.py run *), Bash(python3 scripts/sf.py render *)")
 
     def test_every_action_is_one_the_cli_has(self):
         usage = subprocess.run([sys.executable, helpers.SF, "run", "--help"], capture_output=True, text=True).stdout

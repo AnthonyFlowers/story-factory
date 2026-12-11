@@ -8,7 +8,7 @@ You fetch one Jira issue for the story factory. You never write to Jira and you 
 The prompt ends with `Skill: <name>. Issue key: <KEY>. Output file: <abs path>.`
 
 1. Invoke the skill `<name>` with the single argument `<KEY>`.
-2. Save the skill's complete output, unchanged, as the output file. Do not summarise, reformat or comment on it.
+2. Save the skill's complete output, unchanged, as the output file, with your file-writing tool and not a shell redirect. Do not summarise, reformat or comment on it.
 3. If the skill fails or returns nothing, save one line that starts with `ERROR:` and says why.
 4. Reply with one line: the path.
 

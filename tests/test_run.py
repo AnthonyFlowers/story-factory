@@ -168,10 +168,128 @@ class RunTests(unittest.TestCase):
         for cid in epic["children"].values():
             self.assertEqual(self.job(cid)["harness"], "fake")
         self.run_words("children", jid)
-        self.assertIn(self.job(jid)["stage"], ("ready", "needs-human"))
+        self.assertEqual(self.job(jid)["stage"], "ready")
         for cid in epic["children"].values():
-            self.assertIn(self.job(cid)["stage"], ("ready", "needs-human"))
+            self.assertEqual(self.job(cid)["stage"], "ready")
             self.assertIsNone(self.job(cid)["claimed_by"])
+
+    def set_jira_command(self, code):
+        with open(self.cfg_path) as f:
+            cfg = json.load(f)
+        cfg["jira"]["command"] = [sys.executable, "-c", code, "{key}"]
+        with open(self.cfg_path, "w") as f:
+            json.dump(cfg, f)
+
+    def test_writer_that_writes_nothing_on_a_rework_is_not_ready(self):
+        jid = self.run_words("refine", "DEMO-101")
+        self.plan(story__json=["OK", "NONE", "NONE"])
+        self.run_words("rework", jid, "drop AC3")
+        job = self.job(jid)
+        self.assertEqual(job["stage"], "needs-human")
+        self.assertIn("the writer wrote no story.json in this run", job["gate_reasons"][0])
+
+    def test_rework_before_round_1_gets_the_note(self):
+        self.plan(story__json=["NONE", "NONE", "OK"])
+        jid = self.run_words("bug", "the", "login", "page", "fails")
+        self.assertEqual((self.job(jid)["stage"], self.job(jid)["round"]), ("needs-human", 0))
+        self.run_words("rework", jid, "scope", "it", "to", "the", "mobile", "app")
+        writer = [c[1] for c in self.calls(jid) if c[0] == "story.json"]
+        self.assertTrue(writer[-1].startswith("Rework: read rework-1.md"), writer[-1])
+        self.assertIn("round 1", writer[-1])
+
+    def test_second_rework_names_the_earlier_note(self):
+        jid = self.run_words("refine", "DEMO-101")
+        self.run_words("rework", jid, "first")
+        self.run_words("rework", jid, "second")
+        last = [c[1] for c in self.calls(jid) if c[0] == "story.json"][-1]
+        self.assertTrue(last.startswith("Rework: read rework-2.md"), last)
+        self.assertIn("rework-1.md still apply", last)
+        self.assertEqual(self.job(jid)["round"], 3)
+
+    def test_jira_rest_error_body_is_not_a_ticket(self):
+        self.set_jira_command("print('{\"errorMessages\": [\"Issue does not exist\"]}')")
+        jid = self.run_words("refine", "DEMO-555")
+        self.assertEqual(self.job(jid)["stage"], "needs-human")
+        self.assertIn("Jira pull failed for DEMO-555", self.job(jid)["gate_reasons"][0])
+        self.assertEqual(os.listdir(os.path.join(self.jobs, jid, "context", "jira")), [])
+
+    def test_jira_command_that_fails_with_text_on_stdout_is_not_a_ticket(self):
+        self.set_jira_command("import sys; print('Error: 401 Unauthorized'); sys.exit(1)")
+        jid = self.run_words("refine", "DEMO-555")
+        self.assertEqual(self.job(jid)["stage"], "needs-human")
+        self.assertEqual(os.listdir(os.path.join(self.jobs, jid, "context", "jira")), [])
+
+    def test_refine_maps_the_type_of_a_markdown_ticket(self):
+        self.set_jira_command("import sys; print('# %s: x\\n\\n**Type:** Bug\\n**Parent:** none\\n' % sys.argv[1])")
+        jid = self.run_words("refine", "DEMO-555")
+        self.assertEqual(self.job(jid)["type"], "bug")
+
+    def test_refine_stops_for_an_epic_ticket(self):
+        jid = self.run_words("refine", "DEMO-100")
+        job = self.job(jid)
+        self.assertEqual(job["stage"], "needs-human")
+        self.assertIn("is an Epic", job["gate_reasons"][0])
+
+    def test_refine_needs_one_key(self):
+        jid = self.run_words("refine", "demo-101")
+        self.assertEqual(self.job(jid)["jira_key"], "DEMO-101")
+        for bad in (["refine", "DEMO-101", "please"], ["refine", "https://jira.example/browse/DEMO-101"],
+                    ["approve"], ["rework", jid]):
+            with self.assertRaises(SFError) as cm:
+                self.run_words(*bad)
+            self.assertEqual(cm.exception.code, 2)
+        self.assertEqual(len(os.listdir(self.jobs)), 2)  # the one job and its number marker
+
+    def test_error_in_a_run_gives_the_claim_back(self):
+        real = orchestrator._review
+        orchestrator._review = lambda *a: (_ for _ in ()).throw(RuntimeError("boom"))
+        self.addCleanup(setattr, orchestrator, "_review", real)
+        with self.assertRaises(RuntimeError):
+            self.run_words("refine", "DEMO-101")
+        jid = sorted(x for x in os.listdir(self.jobs) if not x.startswith("."))[0]
+        self.assertEqual(self.job(jid)["stage"], "review")
+        self.assertIsNone(self.job(jid)["claimed_by"])
+        self.assertFalse(os.path.exists(os.path.join(self.jobs, jid, ".claim")))
+        orchestrator._review = real
+        self.run_words("resume", jid)
+        self.assertEqual(self.job(jid)["stage"], "ready")
+
+    def test_next_records_the_job_on_the_backlog_line_even_when_the_run_fails(self):
+        backlog_path = os.path.join(self.tmp, "backlog.md")
+        with open(backlog_path, "w") as f:
+            f.write("# Backlog\n\n- [ ] refine: DEMO-101\n- [ ] bug: login fails\n")
+        self.setenv(STORY_FACTORY_BACKLOG=backlog_path)
+        self.run_words("next")
+        real = orchestrator._draft
+        orchestrator._draft = lambda *a: (_ for _ in ()).throw(RuntimeError("boom"))
+        self.addCleanup(setattr, orchestrator, "_draft", real)
+        with self.assertRaises(RuntimeError):
+            self.run_words("next")
+        with open(backlog_path) as f:
+            lines = f.read().splitlines()
+        self.assertEqual(lines[2], "- [x] refine: DEMO-101 → 001-refine-demo-101")
+        self.assertEqual(lines[3], "- [x] bug: login fails → 002-login-fails")
+
+    def test_children_takes_over_a_child_whose_holder_died(self):
+        import socket
+        import subprocess
+        from sflib import claims
+        jid = self.run_words("epic", "DEMO-100")
+        first = sorted(self.job(jid)["children"].values())[0]
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        claims.claim(first, who="%s:%d" % (socket.gethostname(), gone.pid))
+        self.run_words("children", jid)
+        self.assertEqual(self.job(first)["stage"], "ready")
+        self.assertEqual(self.job(jid)["stage"], "ready")
+
+    def test_bad_agents_config_is_a_config_error(self):
+        for agents in ("claude", {"timeout": "1800"}, {"timeout": 0}, {"roles": {"writer": {}}},
+                       {"roles": {"story-writer": "copilot"}}, {"harness": "__init__"},
+                       {"roles": {"reviewer-tech": {"harness": "nosuch"}}}):
+            with self.assertRaises(SFError, msg=repr(agents)) as cm:
+                config._resolve({"agents": agents})
+            self.assertEqual(cm.exception.code, 2)
 
     def test_unknown_harness_is_an_error_and_creates_no_job(self):
         with self.assertRaises(SFError) as cm:
@@ -208,6 +326,23 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("Read(//secret/**)", a)
         self.assertEqual(a[a.index("--add-dir") + 1], "/team/repo")
         self.assertNotIn("--model", a)
+        self.assertIn("--restricted", a)
+        self.assertIn("--strict-mcp-config", a)
+
+    def test_claude_skill_run_gets_no_bare_read_rule_and_named_tools(self):
+        a = claude.argv(**dict(self.ARGS, skill="pull-jira-ticket"))
+        allowed = a[a.index("--allowedTools") + 1:a.index("--tools")]
+        self.assertEqual(allowed, ["Skill(pull-jira-ticket)", "Edit(//jobs/001-x/story.json)"])
+        self.assertNotIn("--restricted", a)
+
+    def test_copilot_role_sees_file_tools_only_and_team_repos_are_write_denied(self):
+        a = copilot.argv(**self.ARGS)
+        self.assertIn("--available-tools=view,create,edit,grep,glob", a)
+        self.assertIn("--disallow-temp-dir", a)
+        self.assertIn("--deny-tool=write(/team/repo/**)", a)
+        outside = copilot.argv(**dict(self.ARGS, dirs=["/team/repo", "/jobs/001-x"]))
+        self.assertNotIn("--deny-tool=write(/jobs/001-x/**)", outside)  # the job folder holds the output file
+        self.assertEqual(copilot.DROP_ENV, ("COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL"))
 
     def test_copilot_scopes_the_write_to_one_file(self):
         a = copilot.argv(**dict(self.ARGS, model="m"))

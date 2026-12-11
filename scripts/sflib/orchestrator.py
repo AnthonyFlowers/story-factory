@@ -21,6 +21,8 @@ from .commands import render as render_cmd
 
 WHO = "%s:%d" % (socket.gethostname(), os.getpid())  # this process holds the claims it takes
 TERMINAL = ("ready", "needs-human")
+NOT_WRITTEN = ["the writer wrote no story.json in this run"]
+_STOP = threading.Event()  # set on Ctrl-C so reviewer threads do not start a second attempt
 _LOG_LOCK = threading.Lock()
 
 
@@ -47,20 +49,25 @@ def _stamp(path: str):
 
 def run_agent(job_id, role, task, out, cfg, override=None, skill=None) -> bool:
     """Run one role with write access to `out` only. True when it wrote that file."""
-    jp = jobs.job_dir(job_id)
+    # Real paths throughout: some CLIs do not resolve symlinks in a permission rule, so a rule on
+    # a symlinked path (/tmp on macOS) would match nothing.
+    real = os.path.realpath
+    jp, root, out = real(jobs.job_dir(job_id)), real(config.root()), real(out)
     name, model = pick(cfg, role, jobs.load_job(job_id), override)
-    with open(os.path.join(config.root(), "agents", role + ".md")) as f:
+    with open(os.path.join(root, "agents", role + ".md")) as f:
         body = re.sub(r"\A---\n.*?\n---\n", "", f.read(), flags=re.S).strip()
-    prompt = "%s\n\n---\n\nJob folder: %s. Repo root: %s. %s" % (body, jp, config.root(), task)
-    dirs = [r["path"] for r in cfg["repos"]] + [t["path"] for t in cfg["team_docs"]]
-    if os.path.commonpath([jp, config.root()]) != config.root():
+    prompt = "%s\n\n---\n\nJob folder: %s. Repo root: %s. %s" % (body, jp, root, task)
+    dirs = [real(r["path"]) for r in cfg["repos"]] + [real(t["path"]) for t in cfg["team_docs"]]
+    if os.path.commonpath([jp, root]) != root:
         dirs.append(jp)  # a jobs folder outside the factory (STORY_FACTORY_JOBS)
-    cmd = harnesses.get(name).argv(prompt=prompt, write=out, dirs=dirs, deny_read=cfg["deny_read"],
-                                   model=model, skill=skill)
+    h = harnesses.get(name)
+    cmd = h.argv(prompt=prompt, write=out, dirs=dirs, deny_read=[real(d) for d in cfg["deny_read"]],
+                 model=model, skill=skill)
     before = _stamp(out)
+    env = {k: v for k, v in os.environ.items() if k not in getattr(h, "DROP_ENV", ())}
     try:
-        p = subprocess.run(cmd, cwd=config.root(), stdin=subprocess.DEVNULL, capture_output=True,
-                           text=True, timeout=cfg["agents"]["timeout"])
+        p = subprocess.run(cmd, cwd=root, stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, timeout=cfg["agents"]["timeout"], env=env)
         rc, tail = p.returncode, (p.stdout + p.stderr)[-2000:]
     except FileNotFoundError:
         raise SFError("harness %s: %s is not installed" % (name, cmd[0]), 2)
@@ -104,14 +111,16 @@ def _fetch(job_id: str, key: str, cfg: dict, override) -> str:
                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
         except (OSError, subprocess.TimeoutExpired) as e:
             return "ERROR: jira.command failed: %s" % e
-        return p.stdout if p.stdout.strip() else "ERROR: jira.command exited %d: %s" % (
-            p.returncode, p.stderr.strip()[:200])
+        if p.returncode != 0 or not p.stdout.strip():
+            return "ERROR: jira.command exited %d: %s" % (p.returncode, (p.stderr or p.stdout).strip()[:200])
+        return p.stdout
     skill = jcfg.get("skill")
     if not skill:
         raise SFError("the job names %s but the config has neither jira.command nor jira.skill" % key, 2)
     raw = os.path.join(jobs.job_dir(job_id), "context", "jira", key + ".raw")
-    run_agent(job_id, "jira-puller", "Skill: %s. Issue key: %s. Output file: %s." % (skill, key, raw),
-              raw, cfg, override, skill=skill)
+    if not run_agent(job_id, "jira-puller", "Skill: %s. Issue key: %s. Output file: %s." % (skill, key, raw),
+                     raw, cfg, override, skill=skill):
+        return "ERROR: the %s skill wrote no output" % skill
     try:
         with open(raw) as f:
             text = f.read()
@@ -130,7 +139,7 @@ def _pull(job_id: str, cfg: dict, override) -> bool:
             break
         for key in keys:
             text = _fetch(job_id, key, cfg, override)
-            if not text.strip() or text.lstrip().startswith("ERROR:"):
+            if not text.strip() or jira.is_error(text):
                 # An error is never saved as a ticket, so a later run pulls the key again.
                 _escalate(job_id, "Jira pull failed for %s: %s" % (
                     key, (text.strip().splitlines() or ["no output"])[0]))
@@ -142,6 +151,9 @@ def _pull(job_id: str, cfg: dict, override) -> bool:
                 ext = ".md"
             jobs.atomic_write(os.path.join(jp, "context", "jira", key + ext), text)
             say(job_id, "pulled %s" % key)
+    else:
+        _escalate(job_id, "Jira pull did not finish: still to pull %s" % ", ".join(keys))
+        return False
     job = jobs.load_job(job_id)
     path = jira.pulled_files(jp).get(job.get("jira_key") or "")
     if job["mode"] == "refine" and path:
@@ -160,24 +172,30 @@ def _draft(job_id: str, cfg: dict, override) -> None:
     job = jobs.load_job(job_id)
     n = gate.latest_round(jp)  # the next round is always the highest round folder plus 1
     reworks = sorted(int(m.group(1)) for m in (re.match(r"^rework-(\d+)\.md$", x) for x in os.listdir(jp)) if m)
-    if n == 0:
+    story = os.path.join(jp, "story.json")
+    again = " Read your current story.json first." if os.path.isfile(story) else ""
+    if job["revisions_used"] == 0 and reworks:  # a rework resets revisions_used; it may come before round 1
+        older = "".join(" The earlier note%s %s still apply." % (
+            "s" if len(reworks) > 2 else "", ", ".join("rework-%d.md" % k for k in reworks[:-1]))
+            for _ in [0] if len(reworks) > 1)
+        task = "Rework: read rework-%d.md and address it; write story.json for round %d.%s%s" % (
+            reworks[-1], n + 1, older, again)
+    elif n == 0:
         task = "Draft round 1."
-    elif job["revisions_used"] == 0 and reworks:  # a rework resets revisions_used
-        task = ("Rework: read rework-%d.md and address it; write story.json for round %d. "
-                "Read your current story.json first." % (reworks[-1], n + 1))
     else:
         task = ("Round %d reviews are in round-%d/. Address every VERDICT: CHANGES finding, then rewrite "
-                "story.json for round %d. Read your current story.json first." % (n, n, n + 1))
-    story = os.path.join(jp, "story.json")
+                "story.json for round %d.%s" % (n, n, n + 1, again))
     say(job_id, "writer: %s" % task.split(".")[0].split(":")[0].lower())
-    run_agent(job_id, "story-writer", task, story, cfg, override)
-    errs = _story_errors(story)
-    if errs:
-        run_agent(job_id, "story-writer", "story.json fails validation: %s. Fix only these and rewrite "
-                  "story.json. Read your current story.json first." % "; ".join(errs[:10]), story, cfg, override)
-        errs = _story_errors(story)
-        if errs:
-            return _escalate(job_id, "story.json invalid after one fix: %s" % "; ".join(errs[:5]))
+    errs = []
+    for _ in range(2):  # one retry: for a story that fails validation, or a run that wrote nothing
+        fix = ("story.json fails validation: %s. Fix only these and rewrite story.json. Read your current "
+               "story.json first." % "; ".join(errs[:10])) if errs and errs != NOT_WRITTEN else task
+        # An old story.json is still on disk in a revision or rework, so the write itself is checked.
+        errs = _story_errors(story) if run_agent(job_id, "story-writer", fix, story, cfg, override) else NOT_WRITTEN
+        if not errs:
+            break
+    else:
+        return _escalate(job_id, "no valid story.json after one retry: %s" % "; ".join(errs[:5]))
     with open(story) as f:
         blocked = (json.load(f).get("meta") or {}).get("blocked")
     if blocked:
@@ -199,12 +217,16 @@ def _review(job_id: str, cfg: dict, override) -> None:
             try:
                 return verdicts.parse_file(path, "review")[0]
             except verdicts.Invalid:
-                if attempt < 2:
+                if attempt < 2 and not _STOP.is_set():
                     run_agent(job_id, "reviewer-" + lens, "Review round %d." % rnd, path, cfg, override)
         return "INVALID"
 
     with ThreadPoolExecutor(len(jobs.LENSES)) as ex:
-        res = dict(zip(jobs.LENSES, ex.map(one, jobs.LENSES)))
+        try:
+            res = dict(zip(jobs.LENSES, ex.map(one, jobs.LENSES)))
+        except BaseException:
+            _STOP.set()
+            raise
     jobs.update_job(job_id, reviews=["%s=%s" % kv for kv in res.items()])
     say(job_id, "round %d: %s" % (rnd, " ".join("%s=%s" % kv for kv in res.items())))
     bad = [lens for lens, v in res.items() if v == "INVALID"]
@@ -237,16 +259,21 @@ def _approve(job_id: str, cfg: dict, override) -> None:
 def drive(job_id: str, cfg: dict, override=None) -> None:
     """Continue a job this process has claimed, from its recorded stage until it is terminal."""
     steps = {"draft": _draft, "review": _review, "approve": _approve}
-    while True:
-        stage = jobs.load_job(job_id)["stage"]
-        if stage == "intake":
-            if _pull(job_id, cfg, override):
-                jobs.write_brief(jobs.job_dir(job_id))
-                jobs.update_job(job_id, stage="draft")
-        elif stage in steps:
-            steps[stage](job_id, cfg, override)
-        else:
-            break
+    try:
+        while True:
+            stage = jobs.load_job(job_id)["stage"]
+            if stage == "intake":
+                if _pull(job_id, cfg, override):
+                    jobs.write_brief(jobs.job_dir(job_id))
+                    jobs.update_job(job_id, stage="draft")
+            elif stage in steps:
+                steps[stage](job_id, cfg, override)
+            else:
+                break
+    except BaseException:  # an error or Ctrl-C: the job keeps its stage, and any run may resume it
+        if (claims.read_claim(job_id) or {}).get("who") == WHO:
+            claims.release(job_id)
+        raise
     report(job_id)
 
 
@@ -284,12 +311,14 @@ def _stop(job_id: str, why: str):
     raise SFError(why)
 
 
-def start(job_type, idea, mode="new", jira_key=None, harness=None) -> str:
+def start(job_type, idea, mode="new", jira_key=None, harness=None, on_created=None) -> str:
     cfg = config.load()
     name = harness or cfg["agents"]["harness"]
     harnesses.get(name)  # an unknown harness fails before a job is created
     job_id = jobs.new_job(job_type, idea, mode=mode, jira_key=jira_key, harness=name)
     _claim(job_id)
+    if on_created:
+        on_created(job_id)
     say(job_id, "created (%s, harness %s)" % (job_type, name))
     drive(job_id, cfg, harness)
     return job_id
@@ -301,6 +330,9 @@ def resume(job_id, harness=None) -> None:
     stage = jobs.load_job(job_id)["stage"]
     if stage in TERMINAL or stage == "children":
         claims.release(job_id)
+        job = jobs.load_job(job_id)
+        if stage == "ready" and job["type"] == "epic" and not job.get("children"):
+            epics.spawn_children(job_id)
         return children(job_id, harness) if stage == "children" else report(job_id)
     drive(job_id, cfg, harness)
 
@@ -358,15 +390,11 @@ def next_item(harness=None) -> None:
         print("the backlog is empty")
         return
     line, kind, text = got
-    job_id = None
-    try:
-        job_id = from_words([text] if kind == "story" else [kind, text], harness)
-    finally:
-        if job_id:
-            backlog.done(line, job_id)
+    # The line gets the job id as soon as the job exists, so a failed run still leaves a pointer.
+    from_words([text] if kind == "story" else [kind, text], harness, lambda job_id: backlog.done(line, job_id))
 
 
-def from_words(words: list, harness=None):
+def from_words(words: list, harness=None, on_created=None):
     """`sf.py run WORDS`: the first word selects the action, as `/story` did; else it is a story idea."""
     head, rest = words[0], " ".join(words[1:]).strip()
     if head in ("approve", "resume", "children", "rework", "refine", "bug", "spike", "epic") and not rest:
@@ -385,9 +413,13 @@ def from_words(words: list, harness=None):
             raise SFError("run rework needs a job id and a note", 2)
         return rework(job_id, note.strip(), harness)
     if head == "refine":
-        return start("story", rest, mode="refine", jira_key=rest, harness=harness)
+        key = rest.upper()
+        if not jira.KEY_RE.match(key):
+            raise SFError("run refine needs one Jira key such as DEMO-101, got %r" % rest, 2)
+        return start("story", key, mode="refine", jira_key=key, harness=harness, on_created=on_created)
     if head in ("bug", "spike"):
-        return start(head, rest, harness=harness)
+        return start(head, rest, harness=harness, on_created=on_created)
     if head == "epic":
-        return start("epic", rest, jira_key=rest if jira.KEY_RE.match(rest) else None, harness=harness)
-    return start("story", " ".join(words).strip(), harness=harness)
+        return start("epic", rest, jira_key=rest if jira.KEY_RE.match(rest) else None, harness=harness,
+                     on_created=on_created)
+    return start("story", " ".join(words).strip(), harness=harness, on_created=on_created)
