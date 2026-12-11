@@ -8,11 +8,12 @@ KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]+-[0-9]+$")
 KEY_FIND = re.compile(r"\b[A-Z][A-Z0-9_]+-[0-9]+\b")
 
 
-def find_keys(text: str) -> list:
-    """Distinct issue keys in text, in order of first appearance."""
+def find_keys(text: str, projects=None) -> list:
+    """Distinct issue keys in text, in order of first appearance.
+    With projects, only keys of those projects (free text also holds UTF-8, SHA-256...)."""
     out = []
     for k in KEY_FIND.findall(text or ""):
-        if k not in out:
+        if k not in out and (not projects or k.rsplit("-", 1)[0] in projects):
             out.append(k)
     return out
 
@@ -93,13 +94,15 @@ def normalize(raw_text):
     return {"key": keys[0] if keys else None, "format": "markdown", "keys_mentioned": keys}
 
 
-def neighbours(data: dict, own_key: str) -> list:
-    """Keys a normalised ticket points at (parent, links, or markdown mentions)."""
+def neighbours(data: dict, own_key: str, projects=None) -> list:
+    """Keys a normalised ticket points at (parent, links, or markdown mentions).
+    projects limits markdown mentions only: parent and links may cross projects."""
     if not isinstance(data, dict):
         return []
     out = []
     if data.get("format") == "markdown" and "keys_mentioned" in data:
-        out = list(data.get("keys_mentioned") or [])
+        out = [k for k in data.get("keys_mentioned") or []
+               if not projects or not isinstance(k, str) or k.rsplit("-", 1)[0] in projects]
     else:
         if data.get("parent_key"):
             out.append(data["parent_key"])
@@ -142,14 +145,16 @@ def keys_to_pull(job: dict, job_path: str, cfg: dict) -> list:
     jcfg = cfg.get("jira") or {}
     hops = int(jcfg.get("follow_links", 1))
     cap = int(jcfg.get("max_tickets", 8))
-    seeds = []
-    texts = [job.get("jira_key") or "", job.get("idea") or ""]
+    # No project_key and no projects: every UPPER-digits token in free text is a key, as before.
+    projects = {p for p in [jcfg.get("project_key")] + list(jcfg.get("projects") or []) if p}
+    seeds = find_keys(job.get("jira_key") or "")  # the job's own key is never filtered
+    texts = [job.get("idea") or ""]
     for name in sorted(os.listdir(job_path)):
         if re.match(r"^rework-.*\.md$", name):
             with open(os.path.join(job_path, name)) as f:
                 texts.append(f.read())
     for t in texts:
-        for k in find_keys(t):
+        for k in find_keys(t, projects):
             if k not in seeds:
                 seeds.append(k)
     pulled = pulled_files(job_path)
@@ -162,7 +167,7 @@ def keys_to_pull(job: dict, job_path: str, cfg: dict) -> list:
                 continue
             with open(pulled[k]) as f:
                 data = normalize(f.read())
-            for n in neighbours(data, k):
+            for n in neighbours(data, k, projects):
                 if n not in seen:
                     seen.append(n)
                     nxt.append(n)

@@ -210,6 +210,52 @@ class TestJiraKeys(JiraBase):
         self.pull(j, "DEMO-106", "md")
         self.assertEqual(self.keys(j), ["DEMO-101", "DEMO-102"])
 
+    # --- #27: keys in free text must belong to a configured project ---
+
+    def test_idea_keeps_only_project_keys(self):
+        j = self.new("Hashes with SHA-256, CSV in UTF-8, comply with ISO-27001 and ISO-20022; see DEMO-101")
+        self.assertEqual(self.keys(j), ["DEMO-101"])
+
+    def test_false_keys_do_not_use_up_max_tickets(self):
+        j = self.new("fix SHA-256 UTF-8 AES-256 ISO-20022 handling per DEMO-103")
+        cfg = config.load()
+        cfg["jira"]["max_tickets"] = 3
+        self.assertEqual(self.keys(j, cfg), ["DEMO-103"])
+
+    def test_rework_keeps_only_project_keys(self):
+        j = self.new("idea")
+        with open(os.path.join(self.tmp, j, "rework-1.md"), "w") as f:
+            f.write("Use SHA-256 as in DEMO-103.")
+        self.assertEqual(self.keys(j), ["DEMO-103"])
+
+    def test_markdown_mention_outside_project_is_not_a_neighbour(self):
+        j = self.new("refine", "DEMO-106")
+        with open(os.path.join(self.tmp, j, "context", "jira", "DEMO-106.md"), "w") as f:
+            f.write(read("DEMO-106", "md") + "Encrypt with AES-256.\n")
+        self.assertEqual(self.keys(j), ["DEMO-101", "DEMO-102"])
+
+    def test_cross_project_parent_and_link_still_followed(self):
+        j = self.new("refine", "DEMO-101")
+        with open(os.path.join(self.tmp, j, "context", "jira", "DEMO-101.json"), "w") as f:
+            json.dump({"key": "DEMO-101", "parent_key": "PLAT-7",
+                       "links": [{"relation": "blocks", "key": "OPS-3"}]}, f)
+        self.assertEqual(self.keys(j), ["PLAT-7", "OPS-3"])
+
+    def test_jira_key_of_another_project_is_kept(self):
+        self.assertEqual(self.keys(self.new("refine", "PLAT-7")), ["PLAT-7"])
+
+    def test_projects_list_adds_prefixes(self):
+        j = self.new("DEMO-101 and PLAT-7, hashed with SHA-256")
+        cfg = config.load()
+        cfg["jira"]["projects"] = ["PLAT"]
+        self.assertEqual(self.keys(j, cfg), ["DEMO-101", "PLAT-7"])
+
+    def test_no_project_key_keeps_every_key(self):
+        j = self.new("UTF-8 and DEMO-101")
+        cfg = config.load()
+        del cfg["jira"]["project_key"]
+        self.assertEqual(self.keys(j, cfg), ["UTF-8", "DEMO-101"])
+
     def test_cli_loop(self):
         p = subprocess.run([sys.executable, SF, "new-job", "--type", "story", "--mode", "refine",
                             "--jira-key", "DEMO-101", "--idea", "x"], capture_output=True, text=True, env=self.env)
