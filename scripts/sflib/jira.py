@@ -128,8 +128,21 @@ def render_markdown(d: dict) -> str:
     return "\n".join(L) + "\n"
 
 
+def is_error(text: str) -> bool:
+    """True for a saved pull failure: text that starts with ERROR:, or Jira's REST error body."""
+    text = (text or "").strip()
+    if text.startswith("ERROR:"):
+        return True
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and "errorMessages" in data
+
+
 def pulled_files(job_path: str) -> dict:
-    """{KEY: path} for context/jira/<KEY>.json|.md (json wins)."""
+    """{KEY: path} for context/jira/<KEY>.json|.md (json wins). A file that holds a pull
+    failure is not a pulled ticket: its key is listed again and it uses no max_tickets slot."""
     jdir = os.path.join(job_path, "context", "jira")
     out = {}
     if not os.path.isdir(jdir):
@@ -137,7 +150,11 @@ def pulled_files(job_path: str) -> dict:
     for name in sorted(os.listdir(jdir), reverse=True):  # .md first so .json overwrites
         base, ext = os.path.splitext(name)
         if ext in (".json", ".md") and KEY_RE.match(base):
-            out[base] = os.path.join(jdir, name)
+            path = os.path.join(jdir, name)
+            with open(path) as f:
+                if is_error(f.read()):
+                    continue
+            out[base] = path
     return out
 
 

@@ -256,6 +256,43 @@ class TestJiraKeys(JiraBase):
         del cfg["jira"]["project_key"]
         self.assertEqual(self.keys(j, cfg), ["UTF-8", "DEMO-101"])
 
+    # --- #28: a saved error output is not a pulled ticket ---
+
+    def save(self, job_id, name, text):
+        with open(os.path.join(self.tmp, job_id, "context", "jira", name), "w") as f:
+            f.write(text)
+
+    def test_error_md_is_listed_again(self):
+        j = self.new("refine", "DEMO-999")
+        self.save(j, "DEMO-999.md", "ERROR: DEMO-999 not found\n")
+        self.assertEqual(self.keys(j), ["DEMO-999"])
+
+    def test_rest_error_json_is_listed_again(self):
+        j = self.new("refine", "DEMO-999")
+        self.save(j, "DEMO-999.json", '{"errorMessages": ["Issue does not exist"], "errors": {}}')
+        self.assertEqual(self.keys(j), ["DEMO-999"])
+
+    def test_error_file_does_not_count_toward_max_tickets(self):
+        j = self.new("DEMO-999 DEMO-101 DEMO-102")
+        self.save(j, "DEMO-999.md", "\nERROR: DEMO-999 not found\n")
+        cfg = config.load()
+        cfg["jira"]["max_tickets"] = 2
+        self.assertEqual(self.keys(j, cfg), ["DEMO-999", "DEMO-101"])
+
+    def test_good_md_beside_error_json_counts_as_pulled(self):
+        j = self.new("refine", "DEMO-106")
+        self.save(j, "DEMO-106.json", '{"errorMessages": ["x"]}')
+        self.pull(j, "DEMO-106", "md")
+        self.assertEqual(self.keys(j), ["DEMO-101", "DEMO-102"])
+
+    def test_cli_prints_key_of_error_file_again(self):
+        p = subprocess.run([sys.executable, SF, "new-job", "--type", "story", "--mode", "refine",
+                            "--jira-key", "DEMO-999", "--idea", "DEMO-999"], capture_output=True, text=True, env=self.env)
+        jid = p.stdout.strip()
+        self.save(jid, "DEMO-999.md", "ERROR: DEMO-999 not found\n")
+        out = subprocess.run([sys.executable, SF, "jira-keys", jid], capture_output=True, text=True, env=self.env)
+        self.assertEqual((out.returncode, out.stdout), (0, "DEMO-999\n"))
+
     def test_cli_loop(self):
         p = subprocess.run([sys.executable, SF, "new-job", "--type", "story", "--mode", "refine",
                             "--jira-key", "DEMO-101", "--idea", "x"], capture_output=True, text=True, env=self.env)
