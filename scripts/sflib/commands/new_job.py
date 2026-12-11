@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import claims, config, jobs
+from .. import claims, config, harnesses, jobs
 
 
 def run(args):
@@ -17,6 +17,6 @@ def register(subparsers):
     p.add_argument("--mode", choices=["new", "refine"], default="new")
     p.add_argument("--jira-key")
     p.add_argument("--parent")
-    p.add_argument("--harness", choices=["claude", "copilot-lite"], default="claude")
+    p.add_argument("--harness", choices=harnesses.names(), help="default: agents.harness in the config")
     p.add_argument("--idea", required=True)
     p.set_defaults(func=run)

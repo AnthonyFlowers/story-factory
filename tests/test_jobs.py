@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 import helpers
-from sflib import config, settings
+from sflib import config
 
 
 class JobsTestCase(unittest.TestCase):
@@ -120,22 +120,7 @@ class JobTests(JobsTestCase):
         self.assertEqual(job["title"], "Filter account statements by date range")
 
 
-class SettingsTests(unittest.TestCase):
-    def test_settings_build(self):
-        cfg = {"repos": [{"name": "accounts-api", "path": "/Users/me/work/accounts-api"}],
-               "team_docs": [], "deny_read": ["/Users/me/secret"]}
-        out = settings.build(cfg)["permissions"]
-        self.assertEqual(out["additionalDirectories"], ["/Users/me/work/accounts-api"])
-        self.assertIn("Edit(//Users/me/work/accounts-api/**)", out["deny"])
-        self.assertIn("Read(//Users/me/secret/**)", out["deny"])
-
-    def test_settings_allow_rules_and_jira_skill(self):
-        out = settings.build({"jira": {"skill": "pull-jira-ticket"}})["permissions"]
-        self.assertIn("Bash(python3 scripts/sf.py *)", out["allow"])
-        self.assertIn("Skill(pull-jira-ticket)", out["allow"])
-        self.assertEqual(settings.build({})["permissions"]["allow"][:2],
-                         ["Bash(python3 scripts/sf.py *)", "Bash(python3 scripts/jira_stub.py *)"])
-
+class ConfigTests(unittest.TestCase):
     def test_config_resolves_relative_paths(self):
         old = os.environ.get("STORY_FACTORY_CONFIG")
         tmp = tempfile.mkdtemp()
@@ -153,7 +138,8 @@ class SettingsTests(unittest.TestCase):
                 os.environ["STORY_FACTORY_CONFIG"] = old
         self.assertEqual(cfg["repos"][0]["path"], os.path.join(config.root(), "rel", "repo"))
         self.assertEqual(cfg["escalation"]["always_human"], ["pii", "auth", "payments", "regulatory"])
-        self.assertTrue(settings.build(cfg)["permissions"]["deny"][0].startswith("Edit(//"))
+        self.assertEqual(cfg["agents"]["harness"], "claude")
+        self.assertEqual(cfg["agents"]["timeout"], 1800)
 
 
 if __name__ == "__main__":

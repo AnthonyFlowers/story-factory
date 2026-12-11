@@ -1,5 +1,10 @@
 {
   "jira": {
+    "command": [
+      "python3",
+      "scripts/jira_stub.py",
+      "{key}"
+    ],
     "skill": "pull-jira-ticket-stub",
     "project_key": "DEMO",
     "follow_links": 1,

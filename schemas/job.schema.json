@@ -9,7 +9,7 @@
     "id": { "type": "string" },
     "type": { "enum": ["story", "bug", "spike", "epic"] },
     "mode": { "enum": ["new", "refine"] },
-    "harness": { "enum": ["claude", "copilot-lite"] },
+    "harness": { "type": "string" },
     "idea": { "type": "string" },
     "jira_key": { "type": ["string", "null"] },
     "parent": { "type": ["string", "null"] },

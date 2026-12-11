@@ -40,6 +40,11 @@ def _resolve(cfg: dict) -> dict:
     cfg.setdefault("repos", [])
     cfg.setdefault("team_docs", [])
     cfg.setdefault("template", "default")
+    agents = cfg.setdefault("agents", {})
+    agents.setdefault("harness", "claude")  # a module name in sflib/harnesses/
+    agents.setdefault("timeout", 1800)  # seconds for one agent run
+    agents.setdefault("models", {})  # harness name -> model; unset means the CLI's default
+    agents.setdefault("roles", {})  # role -> {"harness": ..., "model": ...}
     return cfg
 
 

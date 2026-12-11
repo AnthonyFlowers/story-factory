@@ -60,3 +60,4 @@ One file per decision, numbered in order. Format: Date, Status, By, then Decisio
 - [0056. Testbed dummy team repo is versioned in the factory](0056-testbed-dummy-team-repo-in-the-factory.md) (owner)
 - [0057. Only the security reviewer's flags block READY](0057-only-security-reviewer-flags-block.md) (owner)
 - [0058. Work on the factory is tracked in GitHub issues](0058-work-tracked-in-github-issues.md) (owner)
+- [0059. Python orchestrator with one adapter per agent CLI](0059-python-orchestrator-with-one-adapter-per-agent-cli.md) (owner)

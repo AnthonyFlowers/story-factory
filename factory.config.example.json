@@ -1,4 +1,10 @@
 {
+  "agents": {
+    "harness": "claude",
+    "timeout": 1800,
+    "models": {},
+    "roles": {}
+  },
   "jira": {
     "skill": "pull-jira-ticket",
     "project_key": "ABC",

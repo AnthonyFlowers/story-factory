@@ -65,10 +65,11 @@ def _next_number(jobs: str) -> int:
     return best + 1
 
 
-def new_job(job_type, idea, mode="new", jira_key=None, parent=None, harness="claude",
+def new_job(job_type, idea, mode="new", jira_key=None, parent=None, harness=None,
             slug_text=None) -> str:
     jobs = config.jobs_dir()
     os.makedirs(jobs, exist_ok=True)
+    harness = harness or (config.try_load() or config._resolve({}))["agents"]["harness"]
     if mode == "refine":
         if not jira_key:
             raise SFError("--mode refine needs --jira-key", 2)
@@ -191,7 +192,7 @@ def write_brief(job_dir_path: str) -> str:
     tpl = template.load_template(cfg.get("template", "default"))
     L = ["# Brief: %s" % job["id"], "",
          "Type: %s · Mode: %s · Harness: %s · Parent: %s" % (
-             job["type"], job["mode"], job.get("harness", "claude"), job.get("parent") or "none"),
+             job["type"], job["mode"], job.get("harness") or "none", job.get("parent") or "none"),
          "", "## Idea", ""]
     for line in (job.get("idea") or "").splitlines() or [""]:
         L.append("> " + line)

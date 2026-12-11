@@ -94,7 +94,7 @@ def spawn_children(epic_id: str) -> list:
         if c["ref"] in existing:
             continue
         cid = jobs.new_job(c["type"], _idea(c, epic_id, story, story_path, by_ref), jira_key=jira_key,
-                           parent=epic_id, slug_text=c["title"])
+                           parent=epic_id, slug_text=c["title"], harness=job.get("harness"))
         existing[c["ref"]] = cid
         # Save the map after every child so an interrupted run resumes instead of duplicating.
         jobs.update_job(epic_id, sets=["children=" + json.dumps(existing)])

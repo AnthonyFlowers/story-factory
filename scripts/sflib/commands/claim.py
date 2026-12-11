@@ -25,7 +25,7 @@ def register(subparsers):
     p = subparsers.add_parser("claim", help="claim a job so no other session drives it (exit 3 if busy)")
     p.add_argument("id")
     p.add_argument("--force", action="store_true", help="replace an existing claim")
-    p.add_argument("--who", help="holder label (default <hostname>:<ppid>)")
+    p.add_argument("--who", help="holder label (default <hostname>:<pid of the calling session>)")
     p.set_defaults(func=run_claim)
     r = subparsers.add_parser("release", help="release a job claim")
     r.add_argument("id")

@@ -184,6 +184,9 @@ def run_checks(job_id: str, round_: int) -> tuple:
     src = os.path.join(jp, "story.json")
     if not os.path.isfile(src):
         raise SFError("job %s has no story.json" % job_id)
+    newer = [n for n in os.listdir(jp) if re.match(r"^round-\d+$", n) and int(n[6:]) > round_]
+    if newer:  # reviewing an old round again would leave the gate judging stale reviews
+        raise SFError("job %s already has %s; the next round is the highest plus 1" % (job_id, sorted(newer)[-1]))
     rd = os.path.join(jp, "round-%d" % round_)
     os.makedirs(rd, exist_ok=True)
     shutil.copyfile(src, os.path.join(rd, "story.json"))

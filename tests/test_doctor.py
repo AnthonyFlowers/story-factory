@@ -62,25 +62,38 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class DoctorTrustWarningTests(unittest.TestCase):
+class DoctorHarnessWarningTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.cj = os.path.join(self.tmp, "claude.json")
+        old = os.environ.get("STORY_FACTORY_CONFIG")
+        self.addCleanup(lambda: os.environ.pop("STORY_FACTORY_CONFIG", None) if old is None
+                        else os.environ.__setitem__("STORY_FACTORY_CONFIG", old))
 
-    def write(self, data):
-        with open(self.cj, "w") as f:
-            json.dump(data, f)
+    def warnings(self, agents, which):
+        path = os.path.join(self.tmp, "c.json")
+        with open(path, "w") as f:
+            json.dump({"agents": agents}, f)
+        os.environ["STORY_FACTORY_CONFIG"] = path
+        real = doctor.shutil.which
+        doctor.shutil.which = lambda b: "/bin/" + b if b in which else None
+        try:
+            return doctor.warnings(self.tmp)
+        finally:
+            doctor.shutil.which = real
 
-    def test_untrusted_warns(self):
-        self.write({"projects": {}})
-        w = doctor.warnings(self.tmp, self.cj)
+    def test_missing_cli_warns(self):
+        w = self.warnings({"harness": "agy"}, which=["claude"])
+        self.assertEqual(w, ["harness agy: none of agy is on PATH"])
+
+    def test_installed_cli_is_quiet(self):
+        self.assertEqual(self.warnings({"harness": "claude"}, which=["claude"]), [])
+
+    def test_copilot_through_gh_is_quiet(self):
+        self.assertEqual(self.warnings({"harness": "copilot"}, which=["gh"]), [])
+
+    def test_role_harness_and_unknown_name(self):
+        w = self.warnings({"harness": "claude", "roles": {"reviewer-security": {"harness": "nosuch"}}},
+                          which=["claude"])
         self.assertEqual(len(w), 1)
-        self.assertIn("trust dialog", w[0])
-
-    def test_trusted_is_quiet(self):
-        self.write({"projects": {os.path.realpath(self.tmp): {"hasTrustDialogAccepted": True}}})
-        self.assertEqual(doctor.warnings(self.tmp, self.cj), [])
-
-    def test_missing_state_file_is_quiet(self):
-        self.assertEqual(doctor.warnings(self.tmp, self.cj), [])
+        self.assertIn("unknown harness 'nosuch'", w[0])
