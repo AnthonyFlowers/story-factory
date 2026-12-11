@@ -16,3 +16,21 @@ changing the factory, not running it.
   `accounts-api`. Never put real company, customer, employee or work data in this repo.
 - Every agent writes exactly one file.
 - Install the pre-commit hook with `git config core.hooksPath scripts/hooks`.
+
+## Working an issue
+
+Work on the factory is tracked as GitHub issues (`docs/agents/issue-tracker.md`, labels in
+`docs/agents/triage-labels.md`). Open work lives nowhere else: no TODO lists in the docs.
+
+1. Read the issue. Done when every acceptance criterion is something you can verify; if one
+   is not, ask on the issue and stop.
+2. Branch `N-short-slug` off `origin/main`. For parallel work use a worktree beside the repo
+   (`../story-factory-wt-N`) and remove it once the branch is merged.
+3. Build it, failing test first wherever logic changes. Done when every acceptance criterion
+   holds and has a test or a recorded manual check, and the tests pass.
+4. A choice the issue did not settle gets a decision record in `docs/decisions/` (next number,
+   plus a line in its README).
+5. Open the PR into `main` with a body that starts `Closes #N`. The owner reviews and merges.
+
+Cite issues as `#N` in commits. `docs/steps/` holds the specs of the finished initial build
+(steps 01 to 08); new work is an issue, not a new step file.

@@ -83,8 +83,9 @@ Only flags in `escalation.always_human` (default `pii`, `auth`, `payments`, `reg
 ## Docs
 
 - [docs/design.md](docs/design.md): architecture, schemas, state machine, agents, escalation rules.
-- [docs/steps/](docs/steps/): the build steps 01 to 08, each a standalone spec.
+- [docs/steps/](docs/steps/): the steps 01 to 08 of the finished initial build, each a standalone spec.
 - [docs/decisions/](docs/decisions/README.md): one file per decision, numbered, with why and how to undo.
+- Open work is tracked in [GitHub issues](https://github.com/AnthonyFlowers/story-factory/issues); the rules are in [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) and `AGENTS.md`.
 
 ## Commands
 
