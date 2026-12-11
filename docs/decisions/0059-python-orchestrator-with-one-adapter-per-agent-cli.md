@@ -16,7 +16,7 @@
 8. `sf.py run` holds its claims as `<host>:<its own pid>`, so a run that died is taken over by the next one.
 9. `/story` in Claude Code is a wrapper that starts `sf.py run`. The VS Code Copilot "lite" prompt is removed; Copilot is served by the `copilot` harness.
 
-Supersedes 0036, 0044, 0045, 0046, 0053 and 0055 (the Claude skill as orchestrator, the lite prompt, the settings file), and the stage in 0039 (rework now resets to `intake`).
+Supersedes 0044, 0045 and 0046 (the lite prompt), 0053 (rules for the skill as orchestrator), 0055 (the settings file) and the stage in 0039 (rework now resets to `intake`).
 
 ## Why
 
