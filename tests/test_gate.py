@@ -181,7 +181,31 @@ class GateTests(unittest.TestCase):
         shutil.copytree(os.path.join(self.job, "round-1"), os.path.join(self.job, "round-2"))
         for lens in ("invest", "ac", "tech", "security"):
             shutil.copy(os.path.join(REV, "pass.md"), os.path.join(self.job, "round-2", "review-%s.md" % lens))
+        self.sf("job", "900-sample", "--round", "2")
         self.assertEqual(self.gate().stdout.strip(), "OK")
+
+    def clean_round(self, n):
+        os.makedirs(os.path.join(self.job, "round-%d" % n))
+        for lens in ("invest", "ac", "tech", "security"):
+            shutil.copy(os.path.join(REV, "pass.md"), os.path.join(self.job, "round-%d" % n, "review-%s.md" % lens))
+
+    def test_stray_round_folder_does_not_hide_security_flag(self):
+        # issue #7: job.json says round 1; a stray round-7 of clean reviews must not win
+        self.sec("pass-pii.md")
+        self.clean_round(7)
+        self.assertEqual(self.gate().stdout.strip(), "HUMAN: flag:pii; round-mismatch")
+        r = self.gate("--apply")
+        self.assertEqual(r.stdout.splitlines()[0], "HUMAN: flag:pii; round-mismatch")
+        j = self.job_json()
+        self.assertEqual((j["stage"], j["round"], j["gate_reasons"]), ("needs-human", 1, ["flag:pii", "round-mismatch"]))
+
+    def test_stray_round_folder_alone_is_human(self):
+        self.clean_round(7)
+        self.assertEqual(self.gate().stdout.strip(), "HUMAN: round-mismatch")
+
+    def test_round_zero_is_human(self):
+        self.sf("job", "900-sample", "--round", "0")
+        self.assertIn("round-mismatch", self.gate().stdout)
 
     def test_missing_review(self):
         os.unlink(os.path.join(self.job, "round-1", "review-tech.md"))

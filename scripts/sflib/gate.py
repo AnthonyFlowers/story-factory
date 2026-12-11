@@ -54,7 +54,13 @@ def evaluate(job_id: str) -> dict:
             if term and term.lower() in low:
                 reasons.append("term:%s" % term)
 
-    rnd = latest_round(jp)
+    # The final round is the one job.json records, never the highest folder on disk:
+    # any agent can write a stray round-N/ of clean reviews (#7).
+    rnd = jobs.load_job(job_id).get("round")
+    if type(rnd) is not int or rnd < 1:
+        rnd = 0
+    if rnd == 0 or rnd != latest_round(jp):
+        reasons.append("round-mismatch")
     for lens in jobs.LENSES:
         p = os.path.join(jp, "round-%d" % rnd, "review-%s.md" % lens)
         try:
