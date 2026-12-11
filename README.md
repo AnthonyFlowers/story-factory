@@ -52,9 +52,11 @@ The harness of an agent run is the first of: `--harness`, `agents.roles.<role>.h
 
 Every agent run may write exactly one file. The CLI's own permission rules enforce it:
 
-- `claude`: `--permission-mode dontAsk` with the allow rules Read, Grep, Glob and `Edit(<file>)`.
-- `copilot`: `--allow-tool=write(<file>)`, and `--deny-tool=shell` for every role but the Jira pull.
-- `agy`: `--settings` with `permissions.allow` of `write_file(<file>)` and `edit_file(<file>)`.
+- `claude`: `--permission-mode dontAsk` with the allow rules Read, Grep, Glob and `Edit(<file>)`, plus `--restricted --strict-mcp-config`, so the run reads only the factory folder and the team repos and loads none of the user's settings, hooks, plugins or MCP servers.
+- `copilot`: `--allow-tool=write(<file>)`, file tools only (`--available-tools`), `--deny-tool=shell`, a write deny on every team repo, and no access to the temp folder.
+- `agy`: `--settings` with the Default agent mode, `permissions.allow` of `write_file(<file>)` and `edit_file(<file>)`, and deny rules for the shell and MCP tools.
+
+Team repos and team docs are passed as extra read-only folders, and `deny_read` paths as read deny rules. All three were checked with real runs on 2026-12-11 ([report](docs/test-reports/2026-12-11-harness-runs.md)).
 
 Team repos and team docs are passed as extra directories (`--add-dir`), and `deny_read` paths as read deny rules. `sf.py run` also checks that the file was written.
 
@@ -81,7 +83,7 @@ def argv(prompt, write, dirs, deny_read, model, skill):
 The factory only reads Jira. There are two ways to pull a ticket:
 
 - `jira.command`: an argv list with `{key}`, for example `["python3", "scripts/jira_stub.py", "{key}"]`. `sf.py run` runs it and reads the ticket from its output. When it is set, `jira.skill` is not used.
-- `jira.skill`: the name of the owner's skill, `pull-jira-ticket`. The `jira-puller` role invokes it through the configured agent CLI as `pull-jira-ticket <ISSUE-KEY>` and saves the output unchanged.
+- `jira.skill`: the name of the owner's skill, `pull-jira-ticket`. The `jira-puller` role invokes it through the agent CLI as `pull-jira-ticket <ISSUE-KEY>` and saves the output unchanged. This works with the `claude` harness, where a skill brings its own allowed tools. Copilot CLI and agy do not approve a command that a skill runs, so with those use `jira.command`, or run only this role on Claude: `"roles": {"jira-puller": {"harness": "claude"}}`. `sf.py doctor` warns about this.
 
 `scripts/jira_stub.py` and the `pull-jira-ticket-stub` skill are test doubles that serve dummy `DEMO` tickets from `tests/fixtures/jira`.
 

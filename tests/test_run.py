@@ -354,9 +354,11 @@ class HarnessTests(unittest.TestCase):
 
     def test_agy_scopes_the_write_to_one_file(self):
         a = agy.argv(**self.ARGS)
-        perms = json.loads(a[a.index("--settings") + 1])["permissions"]
+        settings = json.loads(a[a.index("--settings") + 1])
+        perms = settings["permissions"]
+        self.assertEqual(settings["agentMode"], "")  # Default mode: Auto mode does not ask before a write
         self.assertEqual(perms["allow"], ["write_file(/jobs/001-x/story.json)", "edit_file(/jobs/001-x/story.json)"])
-        self.assertEqual(perms["deny"], ["read_file(/secret/**)"])
+        self.assertEqual(perms["deny"], ["read_file(/secret)", "command(*)", "mcp(*)"])
 
     def test_skill_run_names_the_skill(self):
         self.assertIn("Skill(pull-jira-ticket)", claude.argv(**dict(self.ARGS, skill="pull-jira-ticket")))

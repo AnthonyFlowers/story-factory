@@ -32,7 +32,7 @@ There are two ways. Use `jira.command` if the ticket can be fetched by a command
    - Expect: the ticket on standard output. Factory JSON, raw Jira REST JSON (`{"key":..., "fields":{...}}`) and markdown are all accepted. A failure must print nothing, or text that starts with `ERROR:`. `sf.py run` runs the command itself from the factory folder; no agent is involved. When `jira.command` is set, `jira.skill` is not used.
 2. With the skill: leave `jira.command` out and set `jira.skill` to `pull-jira-ticket`. Make the skill available to the configured agent CLI as a user-level skill, for example `~/.claude/skills/pull-jira-ticket/` for Claude Code. Never copy it into the factory repo. `pull-jira-ticket-stub` (in `.claude/skills/`) is for tests only.
    - The `jira-puller` role runs the skill through the configured agent CLI in a headless run and saves its output. That run cannot answer a prompt, so the CLI must be able to run the skill headless.
-   - Verified so far: `docs/test-reports/` holds one report, the Claude Code smoke test of 2026-10-13. It ran the earlier skill orchestrator, in which a headless Claude Code session pulled the stub ticket through its Skill tool. No report covers the `jira-puller` role under `sf.py run`, on any CLI. Treat it as unverified.
+   - Verified so far (`docs/test-reports/2026-12-11-harness-runs.md`): with the `claude` harness the `jira-puller` role pulled the stub ticket through the stub skill. Copilot CLI and agy do not approve a command that a skill runs; with those set `jira.command`, or `agents.roles.jira-puller.harness` to `claude`. The real `pull-jira-ticket` skill has not been run this way.
 3. Check the wiring with test 2 (section 4).
    - Expect: the ticket is saved under `context/jira/`. If the pull fails, the job stops at `needs-human` with the reason `escalated: Jira pull failed for <KEY>: ...`; `agents.log` in the job folder has the output of the agent run. If the skill cannot run headless, use `jira.command`.
 
@@ -118,7 +118,7 @@ Each is tracked as a GitHub issue; record the answer there and under "Test resul
 
 - Whether Jira converts pasted `story.md` (headings, bold, lists): #1.
 
-Not yet tested under `sf.py run` on any CLI: that the agents can read the team repos, which each agent run gets as extra directories (`--add-dir`). The Claude smoke test (`docs/test-reports/2026-10-13-claude-smoke.md`) verified reading team repos only with the earlier skill orchestrator. If the writer or reviewers report missing sources on the target machine, read `agents.log` in the job folder first.
+Verified with dummy data on 2026-12-11 (`docs/test-reports/2026-12-11-harness-runs.md`): on all three CLIs the agents read the team repo, which each agent run gets as an extra read-only folder. If the writer or reviewers report missing sources on the target machine, read `agents.log` in the job folder first.
 
 ## Test results
 
