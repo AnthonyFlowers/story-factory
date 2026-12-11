@@ -6,14 +6,30 @@ import fcntl
 import json
 import os
 import socket
+import subprocess
 
 from . import jobs
 
 CLAIM = ".claim"
+SHELLS = {"sh", "bash", "zsh", "dash", "fish"}
 
 
 def default_who() -> str:
-    return "%s:%d" % (socket.gethostname(), os.getppid())
+    """`<hostname>:<pid>` of the nearest ancestor that is not a shell. The parent itself is
+    often a shell that lives for one command (an agent's Bash call), which is no liveness
+    signal. Falls back to the parent pid when `ps` fails or the walk reaches pid 1."""
+    ppid = pid = os.getppid()
+    while pid > 1:
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True,
+                                 text=True, timeout=5).stdout.split(None, 1)
+            parent, name = int(out[0]), os.path.basename(out[1].strip()).lstrip("-")  # login shell: -zsh
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            break
+        if name not in SHELLS:
+            return "%s:%d" % (socket.gethostname(), pid)
+        pid = parent
+    return "%s:%d" % (socket.gethostname(), ppid)
 
 
 def read_claim(job_id: str):

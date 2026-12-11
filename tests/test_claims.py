@@ -2,16 +2,88 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import helpers
 import test_gate
+from sflib import claims
 from test_jobs import JobsTestCase
+
+# A long-lived "session" that runs each command line from stdin in its own short-lived shell,
+# the way an agent's Bash tool does. `; echo` keeps sh from exec'ing sf.py in its place.
+SESSION = r'''
+import json, subprocess, sys
+for line in sys.stdin:
+    r = subprocess.run(["sh", "-c", line.strip() + "; echo rc=$?"], capture_output=True, text=True)
+    print(json.dumps(r.stdout), flush=True)
+'''
+
+
+class DefaultLabelTests(JobsTestCase):
+    def session(self):
+        p = subprocess.Popen([sys.executable, "-c", SESSION], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             text=True, env=self.env)
+        self.addCleanup(self.end, p)
+        return p
+
+    def end(self, p):
+        p.stdin.close()
+        p.wait()
+        p.stdout.close()
+
+    def call(self, p, *args):
+        p.stdin.write(" ".join(shlex.quote(a) for a in (sys.executable, helpers.SF) + args) + "\n")
+        p.stdin.flush()
+        out, _, rc = json.loads(p.stdout.readline()).rpartition("rc=")
+        return int(rc), out.strip()
+
+    def test_default_label_outlives_the_one_call_shell(self):
+        a, b = self.session(), self.session()
+        rc, jid = self.call(a, "new-job", "--type", "story", "--idea", "session A job")
+        self.assertEqual(rc, 0, jid)
+        with open(os.path.join(self.jobs, jid, "job.json")) as f:
+            self.assertEqual(json.load(f)["claimed_by"].rpartition(":")[2], str(a.pid))
+        for s in (b, a):  # a second claim is BUSY for the holder too
+            rc, out = self.call(s, "claim", jid)
+            self.assertEqual(rc, 3, out)
+            self.assertTrue(out.startswith("BUSY %s " % jid), out)
+
+    def test_default_label_of_an_exited_session_is_taken_over(self):
+        a, b = self.session(), self.session()
+        rc, jid = self.call(a, "new-job", "--type", "story", "--idea", "session A job")
+        self.assertEqual(rc, 0, jid)
+        self.end(a)
+        rc, out = self.call(b, "claim", jid)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("took over a stale claim", out)
+
+
+class DefaultWhoTests(unittest.TestCase):
+    def pid(self, table, ppid=50):
+        def ps(cmd, **kw):
+            if cmd[-1] not in table:
+                raise OSError("no ps")
+            return subprocess.CompletedProcess(cmd, 0, stdout=table[cmd[-1]])
+
+        with mock.patch.object(claims.subprocess, "run", ps), mock.patch.object(claims.os, "getppid", lambda: ppid):
+            return int(claims.default_who().rpartition(":")[2])
+
+    def test_walks_past_shells(self):
+        self.assertEqual(self.pid({"50": "   40 /bin/zsh\n", "40": "   30 -zsh\n",
+                                   "30": "    1 /Applications/My App/claude\n"}), 30)
+        self.assertEqual(self.pid({"50": "   40 python3\n"}), 50)
+
+    def test_falls_back_to_the_ppid(self):
+        self.assertEqual(self.pid({}), 50)  # ps fails
+        self.assertEqual(self.pid({"50": "   40 sh\n", "40": "\n"}), 50)  # ps prints nothing
+        self.assertEqual(self.pid({"50": "    1 sh\n"}), 50)  # reached pid 1
 
 
 class ClaimTests(JobsTestCase):
